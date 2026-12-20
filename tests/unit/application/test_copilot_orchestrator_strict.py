@@ -145,3 +145,46 @@ class TestFertiPartnerAIOrchestratorStrict:
         assert resp.is_success is False
         assert resp.error_message == "500 Internal Server Error"
         assert len(history) == 1  # Apenas a mensagem do usuário adicionada
+
+    def test_orchestrator_compacts_long_history_and_records_telemetry_with_status_callbacks(self, mock_gemini_client):
+        from app.infrastructure.ai.supabase_ai_store import InMemoryAIStore
+
+        tool_resp = AIResponse(
+            content="",
+            is_success=True,
+            tool_calls=[ToolCall(name="get_fertilizer_technical_spec", args={"fertilizer_name": "Ureia"})],
+            model_used="gemini-3.5-flash-lite",
+        )
+        final_synth = AIResponse(
+            content="Síntese final consolidada sobre a Ureia.",
+            is_success=True,
+            tool_calls=[],
+            model_used="gemini-3.5-flash-lite",
+            tokens_in=50,
+            tokens_out=25,
+        )
+        mock_gemini_client.generate_content.side_effect = [tool_resp, tool_resp, tool_resp, tool_resp, final_synth]
+
+        store = InMemoryAIStore()
+        statuses: list[str] = []
+        long_history = [
+            ChatMessage(role=ChatRole.USER if i % 2 == 0 else ChatRole.MODEL, content=f"Turno histórico {i}")
+            for i in range(20)
+        ]
+
+        orch = FertiPartnerAIOrchestrator(llm_gateway=mock_gemini_client, telemetry_port=store)
+        resp, updated = orch.ask(
+            history=long_history,
+            user_prompt="Qual a ficha da Ureia?",
+            status_callback=statuses.append,
+        )
+
+        assert resp.is_success is True
+        assert "Síntese final consolidada" in resp.content
+        assert len(statuses) >= 1
+        assert updated[-1].role == ChatRole.MODEL
+        assert "get_fertilizer_technical_spec" in updated[-1].tools_used
+
+        summary = store.get_summary()
+        assert summary["total_calls"] == 1
+        assert summary["success_rate_pct"] == pytest.approx(100.0)

@@ -18,8 +18,13 @@ dependencies = [
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]
+addopts = ["-m", "not live and not selenium"]
 markers = [
-    "integration: marks integration tests against live databases or external APIs",
+    "unit: fast, isolated unit tests for a single module, function, or class",
+    "integration: hermetic multi-layer component integration tests (no live network or production DB)",
+    "e2e: deterministic end-to-end critical user journey tests",
+    "live: opt-in smoke probes against live external APIs or databases (excluded by default)",
+    "selenium: opt-in browser WebDriver tests requiring a running server and Chrome (excluded by default)",
 ]
 
 [tool.pyright]
@@ -30,4 +35,5 @@ venv = ".venv"
 [dependency-groups]
 dev = [
     "pyright>=1.1.411",
+    "pytest-cov>=7.1.0",
 ]

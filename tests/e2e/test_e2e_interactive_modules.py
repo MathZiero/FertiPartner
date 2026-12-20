@@ -4,6 +4,9 @@ import pytest
 from tests.e2e.pages.dashboard_page import DashboardPage
 
 
+pytestmark = pytest.mark.selenium
+
+
 class TestE2EInteractiveModules:
     """Validação dos módulos interativos avançados da plataforma."""
 
@@ -45,12 +48,11 @@ class TestE2EInteractiveModules:
         headers = page.get_headers()
         assert len(headers) >= 1
 
-    def test_software_architecture_documentation(self, driver, app_url):
-        """Valida a página de documentação da arquitetura de software (C4, camadas Clean Arch)."""
-        page = DashboardPage(driver=driver, base_url=app_url)
-        page.open_url("software")
-
-        page.assert_no_streamlit_exceptions()
-        headers = page.get_headers()
-        header_text = " ".join(headers).lower()
-        assert "software" in header_text or "arquitetura" in header_text
+    def test_database_coverage_and_ai_observability_pages(self, driver, app_url):
+        """Valida as páginas dedicadas de Cobertura do Banco e Observabilidade de IA."""
+        for route in ("cobertura-banco", "observabilidade-ia"):
+            page = DashboardPage(driver=driver, base_url=app_url)
+            page.open_url(route)
+            page.assert_no_streamlit_exceptions()
+            headers = page.get_headers()
+            assert len(headers) >= 1

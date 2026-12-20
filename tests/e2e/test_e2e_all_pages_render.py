@@ -4,6 +4,9 @@ import pytest
 from tests.e2e.pages.dashboard_page import DashboardPage
 
 
+pytestmark = pytest.mark.selenium
+
+
 class TestE2EAllPagesRender:
     """Valida que cada uma das rotas oficiais carrega perfeitamente sem erros ou exceções no DOM."""
 

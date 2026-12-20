@@ -1,48 +1,49 @@
-"""Testes unitários do coletor World Bank Indicators API."""
+"""Testes unitários rigorosos do coletor World Bank Indicators API."""
+
+from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 import pytest
+
 from app.infrastructure.collectors.worldbank_collector import (
-    WorldBankCollector,
-    WB_INDICATORS_SOURCE_ID,
     DEFAULT_WB_INDICATORS,
+    WB_INDICATORS_SOURCE_ID,
+    WorldBankCollector,
 )
 
 
 @pytest.fixture
 def mock_supabase():
     mock = MagicMock()
+    tables: dict[str, MagicMock] = {}
 
-    mock_countries_resp = MagicMock()
-    mock_countries_resp.data = [
-        {"id": 1, "iso2": "BR", "iso3": "BRA", "name": "Brasil"},
-        {"id": 4, "iso2": "US", "iso3": "USA", "name": "Estados Unidos"},
-        {"id": 5, "iso2": "CN", "iso3": "CHN", "name": "China"},
-    ]
+    def get_table(name: str):
+        if name not in tables:
+            tbl = MagicMock()
+            if name == "countries":
+                tbl.select.return_value.execute.return_value = MagicMock(
+                    data=[
+                        {"id": 1, "iso2": "BR", "iso3": "BRA", "name": "Brasil"},
+                        {"id": 4, "iso2": "US", "iso3": "USA", "name": "Estados Unidos"},
+                        {"id": 5, "iso2": "CN", "iso3": "CHN", "name": "China"},
+                    ]
+                )
+            elif name == "data_collection_runs":
+                tbl.insert.return_value.execute.return_value = MagicMock(data=[{"id": "wb-run-uuid-1"}])
+                tbl.update.return_value.eq.return_value.execute.return_value = MagicMock(data=[{}])
+            elif name == "raw_data":
+                tbl.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(data=[])
+                tbl.select.return_value.eq.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = MagicMock(data=[])
+                tbl.insert.return_value.execute.return_value = MagicMock(data=[{"id": 888}])
+            elif name == "country_indicators":
+                tbl.upsert.side_effect = lambda rows, **kw: MagicMock(
+                    execute=MagicMock(return_value=MagicMock(data=[{"id": 10 + i} for i in range(len(rows))]))
+                )
+            tables[name] = tbl
+        return tables[name]
 
-    mock_runs_resp = MagicMock()
-    mock_runs_resp.data = [{"id": "wb-run-uuid-1"}]
-
-    mock_raw_resp = MagicMock()
-    mock_raw_resp.data = [{"id": 888}]
-
-    mock_indicators_resp = MagicMock()
-    mock_indicators_resp.data = [{"id": 10}, {"id": 11}]
-
-    def mock_table(name):
-        tbl = MagicMock()
-        if name == "countries":
-            tbl.select.return_value.execute.return_value = mock_countries_resp
-        elif name == "data_collection_runs":
-            tbl.insert.return_value.execute.return_value = mock_runs_resp
-            tbl.update.return_value.eq.return_value.execute.return_value.data = [{}]
-        elif name == "raw_data":
-            tbl.insert.return_value.execute.return_value = mock_raw_resp
-        elif name == "country_indicators":
-            tbl.upsert.return_value.execute.return_value = mock_indicators_resp
-        return tbl
-
-    mock.table.side_effect = mock_table
+    mock.table.side_effect = get_table
+    mock._tables = tables
     return mock
 
 
@@ -53,73 +54,84 @@ def test_worldbank_collector_initialization(mock_supabase):
 
 
 @patch("httpx.Client.request")
-def test_worldbank_collector_run_success(mock_http, mock_supabase):
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = [
-        {"page": 1, "pages": 1, "per_page": 50, "total": 2},
-        [
-            {
-                "indicator": {"id": "AG.CON.FERT.ZS", "value": "Fertilizer consumption (kg/ha)"},
-                "country": {"id": "BR", "value": "Brazil"},
-                "countryiso3code": "BRA",
-                "date": "2023",
-                "value": 344.09,
-            },
-            {
-                "indicator": {"id": "AG.CON.FERT.ZS", "value": "Fertilizer consumption (kg/ha)"},
-                "country": {"id": "US", "value": "United States"},
-                "countryiso3code": "USA",
-                "date": "2023",
-                "value": 130.50,
-            },
-            {
-                "indicator": {"id": "AG.CON.FERT.ZS", "value": "Fertilizer consumption (kg/ha)"},
-                "country": {"id": "US", "value": "United States"},
-                "countryiso3code": "USA",
-                "date": "2022",
-                "value": None,  # Deve ser ignorado
-            },
-        ],
-    ]
-    mock_http.return_value = mock_resp
+def test_worldbank_collector_run_persists_valid_rows_and_skips_nulls(mock_http, mock_supabase):
+    mock_http.return_value = MagicMock(
+        status_code=200,
+        json=MagicMock(
+            return_value=[
+                {"page": 1, "pages": 1, "per_page": 50, "total": 3},
+                [
+                    {
+                        "indicator": {"id": "AG.CON.FERT.ZS", "value": "Fertilizer consumption (kg/ha)"},
+                        "country": {"id": "BR", "value": "Brazil"},
+                        "countryiso3code": "BRA",
+                        "date": "2023",
+                        "value": 344.09,
+                    },
+                    {
+                        "indicator": {"id": "AG.CON.FERT.ZS", "value": "Fertilizer consumption (kg/ha)"},
+                        "country": {"id": "US", "value": "United States"},
+                        "countryiso3code": "USA",
+                        "date": "2023",
+                        "value": 130.50,
+                    },
+                    {
+                        "indicator": {"id": "AG.CON.FERT.ZS", "value": "Fertilizer consumption (kg/ha)"},
+                        "country": {"id": "US", "value": "United States"},
+                        "countryiso3code": "USA",
+                        "date": "2022",
+                        "value": None,
+                    },
+                ],
+            ]
+        ),
+    )
 
     collector = WorldBankCollector(supabase_client=mock_supabase)
-    result = collector.run(
-        indicator_id="AG.CON.FERT.ZS",
-        country_codes=["BRA", "USA"],
-        start_year=2022,
-        end_year=2023,
-    )
+    result = collector.run(indicator_id="AG.CON.FERT.ZS", country_codes=["BRA", "USA"], start_year=2022, end_year=2023)
 
     assert result["status"] == "SUCCESS"
     assert result["records_fetched"] == 3
     assert result["records_inserted"] == 2
-    assert result["run_id"] == "wb-run-uuid-1"
+
+    rows = mock_supabase._tables["country_indicators"].upsert.call_args[0][0]
+    assert len(rows) == 2
+    by_country = {r["country_id"]: r["value"] for r in rows}
+    assert by_country[1] == pytest.approx(344.09)
+    assert by_country[4] == pytest.approx(130.50)
 
 
 @patch("httpx.Client.request")
-def test_worldbank_collector_handles_empty_or_malformed_response(mock_http, mock_supabase):
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = [{"message": [{"id": "120", "key": "Not found"}]}]
-    mock_http.return_value = mock_resp
-
-    collector = WorldBankCollector(supabase_client=mock_supabase)
-    result = collector.run(
-        indicator_id="INVALID_IND",
-        country_codes=["BRA"],
+def test_worldbank_collector_skips_raw_data_when_all_observations_null_or_malformed(mock_http, mock_supabase):
+    mock_http.return_value = MagicMock(
+        status_code=200,
+        json=MagicMock(
+            return_value=[
+                {"page": 1, "pages": 1},
+                [{"country": {"id": "BR"}, "countryiso3code": "BRA", "date": "2024", "value": None}],
+            ]
+        ),
     )
+    collector = WorldBankCollector(supabase_client=mock_supabase)
+    with patch.object(collector, "store_raw_payload") as mock_store_raw:
+        res = collector.run(indicator_id="AG.CON.FERT.ZS", country_codes=["BRA"], start_year=2024, end_year=2024)
+        assert res["records_inserted"] == 0
+        mock_store_raw.assert_not_called()
 
-    assert result["status"] == "SUCCESS"
-    assert result["records_fetched"] == 0
-    assert result["records_inserted"] == 0
+    mock_http.return_value = MagicMock(
+        status_code=200,
+        json=MagicMock(return_value=[{"message": [{"id": "120", "key": "Not found"}]}]),
+    )
+    res_malformed = collector.run(indicator_id="INVALID_IND", country_codes=["BRA"])
+    assert res_malformed["records_fetched"] == 0
+    assert res_malformed["records_inserted"] == 0
 
 
-@patch("httpx.Client.request")
+@patch("httpx.Client.request", side_effect=RuntimeError("World Bank API timeout"))
 def test_worldbank_collector_handles_http_error(mock_http, mock_supabase):
-    mock_http.side_effect = RuntimeError("World Bank API timeout")
-
     collector = WorldBankCollector(supabase_client=mock_supabase)
     with pytest.raises(RuntimeError, match="World Bank API timeout"):
         collector.run(indicator_id="AG.CON.FERT.ZS", country_codes=["BRA"])
+
+    update_payload = mock_supabase._tables["data_collection_runs"].update.call_args[0][0]
+    assert update_payload["status"] == "FAILED"

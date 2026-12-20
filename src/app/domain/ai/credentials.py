@@ -16,6 +16,7 @@ _PLACEHOLDER_PATTERNS = (
 )
 
 _QUERY_KEY_REGEX = re.compile(r"([?&]key=)([^&\s\"']+)", re.IGNORECASE)
+_BEARER_REGEX = re.compile(r"(Bearer\s+)([^\s\"',;]+)", re.IGNORECASE)
 
 
 def validate_api_key_format(raw_key: str | None) -> tuple[bool, str | None]:
@@ -26,6 +27,8 @@ def validate_api_key_format(raw_key: str | None) -> tuple[bool, str | None]:
     cleaned = raw_key.strip().strip("\"'")
     if len(cleaned) < 20:
         return False, "A chave informada é curta demais para ser uma chave de API válida."
+    if len(cleaned) > 256:
+        return False, "A chave informada excede o tamanho máximo permitido."
 
     if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
         return False, "A chave de API não pode conter espaços ou caracteres de controle."
@@ -42,6 +45,7 @@ def scrub_secret(text: str | None, secret: str | None = None) -> str:
     if not text:
         return ""
     cleaned = _QUERY_KEY_REGEX.sub(r"\1***REDACTED***", str(text))
+    cleaned = _BEARER_REGEX.sub(r"\1***REDACTED***", cleaned)
     if secret:
         raw = secret.strip()
         if len(raw) >= 8:

@@ -4,6 +4,9 @@ import pytest
 from tests.e2e.pages.dashboard_page import DashboardPage
 
 
+pytestmark = pytest.mark.selenium
+
+
 class TestE2EFertilizerCatalog:
     """Validações em profundidade das páginas dedicadas a cada fertilizante individual."""
 

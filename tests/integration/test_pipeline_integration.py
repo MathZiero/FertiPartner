@@ -3,9 +3,6 @@
 import os
 from datetime import datetime, timezone
 import pytest
-from dotenv import load_dotenv
-
-load_dotenv()
 
 from app.infrastructure.supabase import (
     SupabaseClientManager,
@@ -26,10 +23,10 @@ def _has_real_supabase_credentials() -> bool:
 
 
 pytestmark = [
-    pytest.mark.integration,
+    pytest.mark.live,
     pytest.mark.skipif(
-        not _has_real_supabase_credentials(),
-        reason="Credenciais administrativas do Supabase não configuradas no ambiente",
+        os.environ.get("RUN_LIVE_EXTERNAL_TESTS") != "1" or not _has_real_supabase_credentials(),
+        reason="Teste de escrita ao vivo exige RUN_LIVE_EXTERNAL_TESTS=1 e banco de homologação isolado.",
     ),
 ]
 

@@ -5,6 +5,9 @@ from selenium.webdriver.common.by import By
 from tests.e2e.pages.dashboard_page import DashboardPage
 
 
+pytestmark = pytest.mark.selenium
+
+
 class TestE2EAICopilot:
     """Validações da interface de conversação inteligente do assistente FertiPartner.AI."""
 
