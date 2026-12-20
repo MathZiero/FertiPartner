@@ -51,7 +51,54 @@ Antes de implementar:
 6. Refatore.
 7. Execute a suíte completa.
 
+## Testing Policy
 
+- Every new business rule must have unit tests.
+- Every new integration must have integration tests.
+- Every critical user journey must have E2E tests.
+- Bug fixes must include regression tests.
+- Tests must validate expected behavior, not implementation details.
+- Existing tests must not be removed merely to make the suite pass.
+
+## Test Quality
+
+- Use descriptive test names.
+- Follow Arrange, Act, Assert.
+- Avoid unnecessary mocks.
+- Do not test private implementation details.
+- Keep tests independent.
+- Test success, failure and boundary conditions.
+- Do not weaken assertions to make tests pass.
+
+## Coverage Requirements
+
+- Target at least 85% line coverage
+  for business logic.
+- Monitor branch coverage.
+- Do not exclude code from coverage
+  without justification.
+- All critical business rules must be tested.
+- All critical integration boundaries
+  must have automated tests.
+
+## Regression Policy
+
+- Run relevant tests after each implementation.
+- Run the complete unit test suite before
+  completing a task.
+- Run integration tests when affected boundaries change.
+- Run critical E2E tests before merging.
+- Never report tests as passed without
+  actually executing them.
+
+## Restrictions
+
+- Do not delete existing tests without justification.
+- Do not modify acceptance criteria without approval.
+- Do not modify expected test results to match
+  an incorrect implementation.
+- Do not bypass CI checks.
+- Do not introduce dependencies without justification.
 
 ## Skills
 
