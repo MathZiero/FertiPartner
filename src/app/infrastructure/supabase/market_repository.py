@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, cast
 
+from app.domain.ai.credentials import scrub_secret
 from app.infrastructure.supabase.client import SupabaseClientManager
 
 logger = logging.getLogger(__name__)
@@ -12,6 +13,9 @@ logger = logging.getLogger(__name__)
 
 class SupabaseMarketRepository:
     """Encapsula acesso paginado às tabelas e views analíticas no Supabase (PostgREST)."""
+
+    _verified_client: Any = None
+    _last_connection_error: str | None = None
 
     def __init__(
         self,
@@ -21,17 +25,61 @@ class SupabaseMarketRepository:
         self._client_factory = client_factory or self.default_get_client
         self._paginator_fn = paginator_fn
 
+    @classmethod
+    def reset_verified_client_cache(cls) -> None:
+        cls._verified_client = None
+        cls._last_connection_error = None
+
+    @classmethod
+    def get_last_connection_error(cls) -> str | None:
+        return cls._last_connection_error
+
     @staticmethod
-    def default_get_client() -> Any:
-        """Obtém o cliente Supabase (admin se disponível, senão anônimo público)."""
+    def _probe_client(client: Any) -> tuple[bool, str | None]:
+        """Valida se o cliente consegue efetivamente autenticar e consultar o Supabase."""
         try:
-            return SupabaseClientManager.get_admin_client()
-        except Exception:
-            try:
-                return SupabaseClientManager.get_client()
-            except Exception as exc:
-                logger.warning("Supabase não acessível diretamente: %s", exc)
-                return None
+            res = client.table("fertilizers").select("id").limit(1).execute()
+            return (res.data is not None), None
+        except Exception as exc:
+            return False, str(exc)
+
+    @classmethod
+    def default_get_client(cls) -> Any:
+        """Obtém cliente Supabase verificado (admin com fallback automático para anon se falhar auth)."""
+        if cls._verified_client is not None:
+            return cls._verified_client
+
+        last_err: str | None = None
+
+        # 1. Tenta cliente admin (service_role) e valida acesso real antes de fixar
+        try:
+            admin_client = SupabaseClientManager.get_admin_client()
+            ok, probe_err = cls._probe_client(admin_client)
+            if ok:
+                cls._verified_client = admin_client
+                cls._last_connection_error = None
+                return admin_client
+            last_err = probe_err
+            logger.warning("Cliente admin Supabase falhou na validação; tentando chave pública (anon): %s", probe_err)
+        except Exception as exc:
+            last_err = str(exc)
+
+        # 2. Fallback para cliente público (anon)
+        try:
+            public_client = SupabaseClientManager.get_client()
+            ok, probe_err = cls._probe_client(public_client)
+            if ok:
+                cls._verified_client = public_client
+                cls._last_connection_error = None
+                return public_client
+            last_err = probe_err or last_err
+            logger.warning("Cliente público Supabase falhou na validação: %s", probe_err)
+        except Exception as exc:
+            last_err = str(exc)
+            logger.warning("Supabase não acessível diretamente: %s", exc)
+
+        cls._last_connection_error = scrub_secret(last_err) if last_err else None
+        return None
 
     def get_client(self) -> Any:
         return self._client_factory()

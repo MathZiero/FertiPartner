@@ -13,6 +13,7 @@ from app.domain.analytics.market_rules import (
     filter_by_fertilizer,
 )
 from app.infrastructure.supabase.market_repository import SupabaseMarketRepository
+from app.presentation.streamlit.secrets_bridge import sync_streamlit_secrets_to_env
 
 
 class FertiDataService:
@@ -20,6 +21,7 @@ class FertiDataService:
 
     @staticmethod
     def _get_client() -> Any:
+        sync_streamlit_secrets_to_env()
         return SupabaseMarketRepository.default_get_client()
 
     @staticmethod

@@ -10,7 +10,9 @@ from app.domain.analytics.observability_rules import (
     filter_audit_runs,
     normalize_status_label,
 )
+from app.infrastructure.supabase.market_repository import SupabaseMarketRepository
 from app.presentation.streamlit.components.ui import render_header, render_kpi_card
+from app.presentation.streamlit.secrets_bridge import diagnose_supabase_env
 from app.presentation.streamlit.services.data_service import FertiDataService
 
 
@@ -39,8 +41,18 @@ def render_view() -> None:
     _, c_btn = st.columns([9, 3])
     with c_btn:
         if st.button("Atualizar dados", icon=":material/refresh:", width="stretch"):
+            SupabaseMarketRepository.reset_verified_client_cache()
             st.cache_data.clear()
             st.rerun()
+
+    if not is_connected:
+        env_diag = diagnose_supabase_env()
+        last_err = SupabaseMarketRepository.get_last_connection_error()
+        if not env_diag["configured"]:
+            missing_str = ", ".join(env_diag["missing"])
+            st.warning(f"Configuração do Supabase ausente no ambiente/Secrets: {missing_str}.")
+        elif last_err:
+            st.warning(f"Falha ao conectar ao Supabase com as credenciais configuradas ({last_err}).")
 
     st.write("")
 
