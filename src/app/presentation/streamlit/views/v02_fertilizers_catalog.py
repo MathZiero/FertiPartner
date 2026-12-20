@@ -143,10 +143,10 @@ def render_view() -> None:
         return
 
     # Contadores agronômicos detalhados
-    n_count = sum(1 for _, r in df_fert.iterrows() if _classify_primary_subgroup(r.get("category_name", "")) == "Nitrogenados" and _classify_macro_category(r.get("category_name", "")) == "🌱 Macronutrientes Primários")
-    p_count = sum(1 for _, r in df_fert.iterrows() if _classify_primary_subgroup(r.get("category_name", "")) == "Fosfatados" and _classify_macro_category(r.get("category_name", "")) == "🌱 Macronutrientes Primários")
-    k_count = sum(1 for _, r in df_fert.iterrows() if _classify_primary_subgroup(r.get("category_name", "")) == "Potássicos" and _classify_macro_category(r.get("category_name", "")) == "🌱 Macronutrientes Primários")
-    sec_count = sum(1 for _, r in df_fert.iterrows() if _classify_macro_category(r.get("category_name", "")) == "🌿 Macronutrientes Secundários")
+    n_count = sum(1 for _, r in df_fert.iterrows() if _classify_primary_subgroup(r.get("category_name", "")) == "Nitrogenados" and _classify_macro_category(r.get("category_name", "")) == "Macronutrientes Primários")
+    p_count = sum(1 for _, r in df_fert.iterrows() if _classify_primary_subgroup(r.get("category_name", "")) == "Fosfatados" and _classify_macro_category(r.get("category_name", "")) == "Macronutrientes Primários")
+    k_count = sum(1 for _, r in df_fert.iterrows() if _classify_primary_subgroup(r.get("category_name", "")) == "Potássicos" and _classify_macro_category(r.get("category_name", "")) == "Macronutrientes Primários")
+    sec_count = sum(1 for _, r in df_fert.iterrows() if _classify_macro_category(r.get("category_name", "")) == "Macronutrientes Secundários")
     micro_count = 6
 
     k1, k2, k3, k4, k5 = st.columns(5)

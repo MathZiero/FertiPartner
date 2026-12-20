@@ -28,7 +28,6 @@ import streamlit as st
 
 from app.presentation.streamlit.styles import inject_custom_styles
 
-# Configuração global da página
 st.set_page_config(
     page_title="FertiPartner • Inteligência de Mercado NPK",
     page_icon=":material/agriculture:",
@@ -36,10 +35,8 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# Injeção das regras de design do tema AgTech (Modo Claro)
 inject_custom_styles()
 
-# Logo oficial no topo da barra lateral (como o logo de um site)
 LOGO_PATH = Path(__file__).resolve().parent / "assets" / "logo.svg"
 if LOGO_PATH.is_file():
     st.logo(str(LOGO_PATH), size="large")
@@ -69,7 +66,7 @@ def _find_pages_dir() -> Path:
 PAGES_DIR = _find_pages_dir()
 CATALOG_DIR = PAGES_DIR / "catalogo_de_fertilizantes"
 
-# Definição de todas as páginas da aplicação
+# Visão Geral
 p_inicio = st.Page(
     str(PAGES_DIR / "01_inicio.py"),
     title="Início",
@@ -107,7 +104,7 @@ p_enxofre = st.Page(str(CATALOG_DIR / "macronutrientes_secundarios" / "enxofre_e
 # Micronutrientes
 p_micronutrientes = st.Page(str(CATALOG_DIR / "micronutrientes" / "micronutrientes.py"), title="Micronutrientes (Geral)", icon=":material/biotech:", url_path="fert-micronutrientes")
 
-# Inteligência & Infraestrutura
+# Inteligência
 p_analises = st.Page(
     str(PAGES_DIR / "08_analises_comparativas.py"),
     title="Análises & Comparações",
@@ -126,27 +123,33 @@ p_ai = st.Page(
     icon=":material/smart_toy:",
     url_path="fertipartner-ai",
 )
+
+# Infraestrutura (3 visões dedicadas e espaçadas)
 p_observabilidade = st.Page(
     str(PAGES_DIR / "09_observabilidade.py"),
-    title="Observabilidade",
+    title="Saúde dos Pipelines",
     icon=":material/monitoring:",
     url_path="observabilidade",
 )
-p_software = st.Page(
-    str(PAGES_DIR / "12_software.py"),
-    title="Software",
-    icon=":material/code:",
-    url_path="software",
+p_cobertura_banco = st.Page(
+    str(PAGES_DIR / "13_cobertura_banco.py"),
+    title="Cobertura do Banco",
+    icon=":material/database:",
+    url_path="cobertura-banco",
+)
+p_observabilidade_ia = st.Page(
+    str(PAGES_DIR / "14_observabilidade_ia.py"),
+    title="Observabilidade de IA",
+    icon=":material/insights:",
+    url_path="observabilidade-ia",
 )
 
-# Agrupamento estruturado por tipo de nutriente
 nitrogenados_pages = [p_ureia, p_amonia, p_nitrato, p_sulfato_amonio]
 fosfatados_pages = [p_map, p_dap, p_ssp, p_tsp, p_rocha]
 potassicos_pages = [p_kcl, p_sop]
 secundarios_pages = [p_enxofre]
 micronutrientes_pages = [p_micronutrientes]
 
-# Mapeamento completo para registro de rotas no Streamlit
 pages = {
     "Visão Geral": [p_inicio, p_readme],
     "Catálogo de Fertilizantes": [
@@ -157,13 +160,11 @@ pages = {
         *micronutrientes_pages,
     ],
     "Inteligência": [p_analises, p_noticias, p_ai],
-    "Infraestrutura": [p_observabilidade, p_software],
+    "Infraestrutura": [p_observabilidade, p_cobertura_banco, p_observabilidade_ia],
 }
 
-# Inicialização da navegação oculta para controle total da hierarquia com submenus na barra lateral
 pg = st.navigation(pages, position="hidden")
 
-# Identifica qual grupo nutricional está ativo para manter o submenu correspondente aberto
 is_nitrogenados = pg in nitrogenados_pages
 is_fosfatados = pg in fosfatados_pages
 is_potassicos = pg in potassicos_pages
@@ -172,17 +173,14 @@ is_micronutrientes = pg in micronutrientes_pages
 is_catalogo = is_nitrogenados or is_fosfatados or is_potassicos or is_secundarios or is_micronutrientes
 
 is_inteligencia = pg in [p_analises, p_noticias, p_ai]
-is_infraestrutura = pg in [p_observabilidade, p_software]
+is_infraestrutura = pg in [p_observabilidade, p_cobertura_banco, p_observabilidade_ia]
 
-# Renderização do menu estruturado com submenus na barra lateral
 with st.sidebar:
-    # Visão Geral
     st.page_link(p_inicio, label="Início", icon=":material/home:", width="stretch")
     st.page_link(p_readme, label="Documentação (README)", icon=":material/description:", width="stretch")
 
     st.divider()
 
-    # Catálogo de Fertilizantes (Menu principal colapsável com submenus por nutriente)
     with st.expander("Catálogo de Fertilizantes", expanded=is_catalogo, icon=":material/inventory_2:"):
         with st.expander("Primários: Nitrogenados", expanded=is_nitrogenados, icon=":material/science:"):
             st.page_link(p_ureia, label="Ureia", icon=":material/science:", width="stretch")
@@ -209,7 +207,6 @@ with st.sidebar:
 
     st.divider()
 
-    # Inteligência (Menu colapsável)
     with st.expander("Inteligência", expanded=is_inteligencia, icon=":material/psychology:"):
         st.page_link(p_analises, label="Análises & Comparações", icon=":material/analytics:", width="stretch")
         st.page_link(p_noticias, label="Radar de Notícias NPK", icon=":material/newspaper:", width="stretch")
@@ -217,14 +214,12 @@ with st.sidebar:
 
     st.divider()
 
-    # Infraestrutura (Menu colapsável)
     with st.expander("Infraestrutura", expanded=is_infraestrutura, icon=":material/settings:"):
-        st.page_link(p_observabilidade, label="Observabilidade", icon=":material/monitoring:", width="stretch")
-        st.page_link(p_software, label="Software", icon=":material/code:", width="stretch")
+        st.page_link(p_observabilidade, label="Saúde dos Pipelines", icon=":material/monitoring:", width="stretch")
+        st.page_link(p_cobertura_banco, label="Cobertura do Banco", icon=":material/database:", width="stretch")
+        st.page_link(p_observabilidade_ia, label="Observabilidade de IA", icon=":material/insights:", width="stretch")
 
     st.divider()
     st.caption("FertiPartner • Inteligência de Mercado Agrícola")
 
-# Execução da página selecionada
 pg.run()
-

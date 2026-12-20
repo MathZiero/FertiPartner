@@ -52,7 +52,7 @@ class TestToolExecutorStrict:
                 "month_over_month_pct_change": 2.5,
             }
         ])
-        with patch("app.application.use_cases.ai.tool_executor.FertiDataService.get_price_benchmark_trends", return_value=sample_df):
+        with patch("app.application.use_cases.market.market_query_service.MarketQueryService.get_price_benchmark_trends", return_value=sample_df):
             res = ToolExecutor.execute("get_price_trends", {"fertilizer_name": "Ureia"})
             assert res["status"] == "success"
             assert res["total_records"] >= 1
@@ -70,7 +70,7 @@ class TestToolExecutorStrict:
                 "avg_usd_per_mt": 333.33,
             }
         ])
-        with patch("app.application.use_cases.ai.tool_executor.FertiDataService.get_bilateral_trade_flows", return_value=sample_df):
+        with patch("app.application.use_cases.market.market_query_service.MarketQueryService.get_bilateral_trade_flows", return_value=sample_df):
             res = ToolExecutor.execute("get_trade_and_import_flows", {"fertilizer_name": "Ureia"})
             assert res["status"] == "success"
             assert len(res["top_trade_flows"]) == 1
@@ -90,7 +90,7 @@ class TestToolExecutorStrict:
                 "external_dependency_pct": 100.0,
             }
         ])
-        with patch("app.application.use_cases.ai.tool_executor.FertiDataService.get_brazil_external_dependency", return_value=sample_df):
+        with patch("app.application.use_cases.market.market_query_service.MarketQueryService.get_brazil_external_dependency", return_value=sample_df):
             res = ToolExecutor.execute("get_brazil_supply_balance", {"fertilizer_name": "DAP"})
             assert res["status"] == "success"
             assert len(res["brazil_balances"]) == 1
@@ -121,8 +121,8 @@ class TestToolExecutorStrict:
             }
         ]
 
-        with patch("app.application.use_cases.ai.tool_executor.GoogleNewsService.fetch_fertilizer_news", return_value=news_df), \
-             patch("app.application.use_cases.ai.tool_executor.GoogleNewsService.analyze_sentiment_by_topic", return_value=sentiment_list):
+        with patch("app.application.use_cases.news.news_service.NewsQueryService.fetch_fertilizer_news", return_value=news_df), \
+             patch("app.application.use_cases.news.news_service.NewsQueryService.analyze_sentiment_by_topic", return_value=sentiment_list):
 
             # 1. Test news tool
             res_news = ToolExecutor.execute("get_recent_news_7d", {"topic": "FRETE / LOGÍSTICA"})

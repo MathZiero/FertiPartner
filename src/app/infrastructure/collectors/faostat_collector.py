@@ -56,7 +56,7 @@ class FAOSTATCollector(BaseCollector):
     ) -> None:
         super().__init__(
             supabase_client=supabase_client,
-            http_client=http_client or ResilientHttpClient(min_interval_seconds=2.0),
+            http_client=http_client or ResilientHttpClient(min_interval_seconds=2.0, timeout_seconds=35.0),
             source_id=FAOSTAT_SOURCE_ID,
         )
         self.auth_manager = FAOSTATAuthManager()
@@ -99,7 +99,7 @@ class FAOSTATCollector(BaseCollector):
                 iso2 = FAO_AREA_TO_ISO2.get(area)
                 country_id = self.resolve_country_id(iso2)
                 if not country_id:
-                    logger.debug("Area code %s (ISO %s) not in countries. Skipping.", area, iso2)
+                    logger.warning("FAOSTAT: área %s (ISO %s) não cadastrada em countries. Pulando.", area, iso2)
                     continue
 
                 logger.info("Fetching FAOSTAT RFB for area=%s (ISO=%s), year=%d...", area, iso2, year)

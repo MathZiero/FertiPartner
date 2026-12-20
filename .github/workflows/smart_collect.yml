@@ -144,15 +144,20 @@ jobs:
           fi
 
           MODE="${{ steps.args.outputs.mode }}"
-          ARGS="$ARGS --mode $MODE"
+          ARGS="$ARGS --mode $MODE --max-comtrade-requests 400 --max-runtime-minutes 70"
 
           echo "Iniciando coleta com argumentos: $ARGS"
           uv run python scripts/smart_collect.py $ARGS
 
-          if [ "${{ steps.args.outputs.dry_run }}" != "true" ]; then
-            echo "Executando governança e compactação preventiva de public.raw_data..."
-            uv run python scripts/cleanup_raw_data.py
-          fi
+      - name: Governança e compactação preventiva de public.raw_data
+        if: always() && steps.args.outputs.dry_run != 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          echo "Executando governança e compactação preventiva de public.raw_data..."
+          uv run python scripts/cleanup_raw_data.py
 
       - name: Resumo da execução no log
         if: always()

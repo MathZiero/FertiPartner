@@ -44,7 +44,7 @@ COMMENT ON COLUMN public.currencies.code IS 'Código ISO 4217 alfabético de 3 c
 CREATE TABLE IF NOT EXISTS public.measurement_units (
     code VARCHAR(20) PRIMARY KEY,
     name VARCHAR(50) NOT NULL,
-    unit_type VARCHAR(20) NOT NULL CHECK (unit_type IN ('MASS', 'VOLUME', 'NUTRIENT_MASS', 'COUNT')),
+    unit_type VARCHAR(20) NOT NULL CHECK (unit_type IN ('MASS', 'VOLUME', 'NUTRIENT_MASS', 'COUNT', 'INDEX', 'ENERGY')),
     to_metric_tons_factor NUMERIC(16, 8) NOT NULL,
     is_standard_unit BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CLOCK_TIMESTAMP()
@@ -347,11 +347,11 @@ CREATE TABLE IF NOT EXISTS public.price_records (
     benchmark_id INT NOT NULL REFERENCES public.price_markets(id) ON DELETE RESTRICT,
     price_date DATE NOT NULL,
     frequency VARCHAR(20) NOT NULL DEFAULT 'MONTHLY' CHECK (frequency IN ('DAILY', 'WEEKLY', 'MONTHLY')),
-    price_type VARCHAR(30) NOT NULL DEFAULT 'SPOT' CHECK (price_type IN ('SPOT', 'BENCHMARK', 'CONTRACT')),
+    price_type VARCHAR(30) NOT NULL DEFAULT 'SPOT' CHECK (price_type IN ('SPOT', 'BENCHMARK', 'CONTRACT', 'PPI_INDEX')),
     original_price NUMERIC(14, 4) NOT NULL CHECK (original_price >= 0),
     currency_code CHAR(3) NOT NULL REFERENCES public.currencies(code) ON DELETE RESTRICT,
     original_unit_code VARCHAR(20) NOT NULL REFERENCES public.measurement_units(code) ON DELETE RESTRICT,
-    standard_price_usd_per_mt NUMERIC(14, 4) NOT NULL CHECK (standard_price_usd_per_mt >= 0),
+    standard_price_usd_per_mt NUMERIC(14, 4) CHECK (standard_price_usd_per_mt IS NULL OR standard_price_usd_per_mt >= 0),
     data_status VARCHAR(30) NOT NULL DEFAULT 'OFFICIAL' CHECK (data_status IN ('OFFICIAL', 'ESTIMATED', 'PROVISIONAL')),
     source_id INT NOT NULL REFERENCES public.data_sources(id) ON DELETE RESTRICT,
     raw_data_id BIGINT REFERENCES public.raw_data(id) ON DELETE SET NULL,
@@ -619,26 +619,32 @@ SELECT
     pm.incoterm,
     pr.price_date,
     pr.standard_price_usd_per_mt,
-    LAG(pr.standard_price_usd_per_mt, 1) OVER(
-        PARTITION BY pr.fertilizer_id, pr.benchmark_id 
+    LAG(COALESCE(pr.standard_price_usd_per_mt, pr.original_price), 1) OVER(
+        PARTITION BY pr.fertilizer_id, pr.benchmark_id, pr.price_type, pr.original_unit_code 
         ORDER BY pr.price_date
     ) AS prev_price_usd_per_mt,
     ROUND(
-        ((pr.standard_price_usd_per_mt - LAG(pr.standard_price_usd_per_mt, 1) OVER(
-            PARTITION BY pr.fertilizer_id, pr.benchmark_id ORDER BY pr.price_date
-        )) / NULLIF(LAG(pr.standard_price_usd_per_mt, 1) OVER(
-            PARTITION BY pr.fertilizer_id, pr.benchmark_id ORDER BY pr.price_date
+        ((COALESCE(pr.standard_price_usd_per_mt, pr.original_price) - LAG(COALESCE(pr.standard_price_usd_per_mt, pr.original_price), 1) OVER(
+            PARTITION BY pr.fertilizer_id, pr.benchmark_id, pr.price_type, pr.original_unit_code ORDER BY pr.price_date
+        )) / NULLIF(LAG(COALESCE(pr.standard_price_usd_per_mt, pr.original_price), 1) OVER(
+            PARTITION BY pr.fertilizer_id, pr.benchmark_id, pr.price_type, pr.original_unit_code ORDER BY pr.price_date
         ), 0)) * 100, 
         2
     ) AS month_over_month_pct_change,
     ROUND(
-        AVG(pr.standard_price_usd_per_mt) OVER(
-            PARTITION BY pr.fertilizer_id, pr.benchmark_id 
+        AVG(COALESCE(pr.standard_price_usd_per_mt, pr.original_price)) OVER(
+            PARTITION BY pr.fertilizer_id, pr.benchmark_id, pr.price_type, pr.original_unit_code 
             ORDER BY pr.price_date 
             ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
         ), 
         2
-    ) AS moving_avg_3m_usd
+    ) AS moving_avg_3m_usd,
+    pr.original_price,
+    pr.currency_code,
+    pr.original_unit_code,
+    pr.frequency,
+    pr.price_type,
+    pr.source_id
 FROM public.price_records pr
 JOIN public.fertilizers f ON pr.fertilizer_id = f.id
 JOIN public.price_markets pm ON pr.benchmark_id = pm.id;
@@ -746,7 +752,9 @@ INSERT INTO public.measurement_units (code, name, unit_type, to_metric_tons_fact
 ('KG', 'Quilograma', 'MASS', 0.00100000, FALSE),
 ('SHORT_TON', 'Tonelada Curta (US)', 'MASS', 0.90718474, FALSE),
 ('NUTRIENT_MT', 'Tonelada de Nutriente', 'NUTRIENT_MASS', 1.00000000, FALSE),
-('LITER', 'Litro', 'VOLUME', 0.00100000, FALSE)
+('LITER', 'Litro', 'VOLUME', 0.00100000, FALSE),
+('INDEX_PTS', 'Índice PPI (Base 100)', 'INDEX', 0.00000000, FALSE),
+('MMBTU', 'Milhão de BTU (Energia)', 'ENERGY', 0.00000000, FALSE)
 ON CONFLICT (code) DO NOTHING;
 
 -- 13.3. Regiões Principais
@@ -872,7 +880,11 @@ INSERT INTO public.price_markets (id, code, name, hub_port_name, incoterm) VALUE
 (5, 'MOROCCO_DAP_FOB', 'DAP FOB Marrocos', 'Jorf Lasfar', 'FOB'),
 (6, 'VANCOUVER_POTASH_FOB', 'Cloreto de Potássio FOB Vancouver', 'Porto de Vancouver', 'FOB'),
 (7, 'BRAZIL_POTASH_CFR', 'Cloreto de Potássio CFR Brasil', 'Paranaguá', 'CFR'),
-(8, 'US_HENRY_HUB_GAS', 'Gás Natural Henry Hub Spot FOB', 'Henry Hub, Louisiana (EUA)', 'FOB')
+(8, 'US_HENRY_HUB_GAS', 'Gás Natural Henry Hub Spot FOB', 'Henry Hub, Louisiana (EUA)', 'FOB'),
+(9, 'US_PPI_NITROGEN', 'Índice PPI EUA — Fertilizantes Nitrogenados', 'EUA (BLS/FRED)', 'FOB'),
+(10, 'US_PPI_PHOSPHATE', 'Índice PPI EUA — Fertilizantes Fosfatados', 'EUA (BLS/FRED)', 'FOB'),
+(11, 'US_PPI_MAP', 'Índice PPI EUA — Fosfatos de Amônio (MAP)', 'EUA (BLS/FRED)', 'FOB'),
+(12, 'US_PPI_SSP', 'Índice PPI EUA — Superfosfatos (SSP/TSP)', 'EUA (BLS/FRED)', 'FOB')
 ON CONFLICT (code) DO NOTHING;
 
 -- Reset das sequences para evitar conflitos com IDs manuais do seed
@@ -883,3 +895,55 @@ SELECT setval('public.data_sources_id_seq', (SELECT COALESCE(MAX(id), 1) FROM pu
 SELECT setval('public.fertilizer_categories_id_seq', (SELECT COALESCE(MAX(id), 1) FROM public.fertilizer_categories));
 SELECT setval('public.fertilizers_id_seq', (SELECT COALESCE(MAX(id), 1) FROM public.fertilizers));
 SELECT setval('public.price_markets_id_seq', (SELECT COALESCE(MAX(id), 1) FROM public.price_markets));
+
+-- ============================================================================
+-- 14. CACHE PERSISTENTE E TELEMETRIA OPERACIONAL DE IA (P2)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.ai_insights_cache (
+    id BIGSERIAL PRIMARY KEY,
+    cache_key VARCHAR(255) NOT NULL UNIQUE,
+    insight_type VARCHAR(60) NOT NULL,
+    data_version VARCHAR(120),
+    payload JSONB NOT NULL,
+    model_used VARCHAR(80),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_insights_cache_expires
+    ON public.ai_insights_cache (expires_at);
+
+CREATE TABLE IF NOT EXISTS public.ai_telemetry_logs (
+    id BIGSERIAL PRIMARY KEY,
+    operation VARCHAR(60) NOT NULL,
+    is_success BOOLEAN NOT NULL DEFAULT TRUE,
+    model_used VARCHAR(80),
+    fallback_triggered BOOLEAN NOT NULL DEFAULT FALSE,
+    cache_hit BOOLEAN NOT NULL DEFAULT FALSE,
+    guardrail_blocked BOOLEAN NOT NULL DEFAULT FALSE,
+    guardrail_reason VARCHAR(80),
+    tools_used JSONB NOT NULL DEFAULT '[]'::jsonb,
+    latency_ms NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    tokens_in INTEGER,
+    tokens_out INTEGER,
+    error_type VARCHAR(120),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_telemetry_logs_created_at
+    ON public.ai_telemetry_logs (created_at DESC);
+
+ALTER TABLE public.ai_insights_cache ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ai_telemetry_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public read ai_insights_cache" ON public.ai_insights_cache;
+CREATE POLICY "Public read ai_insights_cache"
+    ON public.ai_insights_cache FOR SELECT
+    USING (true);
+
+DROP POLICY IF EXISTS "Public read ai_telemetry_logs" ON public.ai_telemetry_logs;
+CREATE POLICY "Public read ai_telemetry_logs"
+    ON public.ai_telemetry_logs FOR SELECT
+    USING (true);

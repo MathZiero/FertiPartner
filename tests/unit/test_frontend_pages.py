@@ -23,6 +23,8 @@ PAGE_FILES = [
     "10_noticias_mercado.py",
     "11_assistente_ia.py",
     "12_software.py",
+    "13_cobertura_banco.py",
+    "14_observabilidade_ia.py",
     "catalogo_de_fertilizantes/macronutrientes_primarios/nitrogenados/ureia.py",
     "catalogo_de_fertilizantes/macronutrientes_primarios/nitrogenados/amonia_anidra.py",
     "catalogo_de_fertilizantes/macronutrientes_primarios/nitrogenados/nitrato_de_amonio.py",
@@ -116,8 +118,11 @@ def test_dashboard_compiles_and_contains_updated_categories():
     assert "FertiPartner.AI" in content, "FertiPartner.AI não encontrado no dashboard"
     assert 'with st.expander("Infraestrutura"' in content or '"Infraestrutura"' in content, "Categoria 'Infraestrutura' não encontrada no dashboard"
     assert "09_observabilidade.py" in content, "Página 09_observabilidade.py não encontrada no dashboard"
-    assert "12_software.py" in content, "Página 12_software.py não encontrada no dashboard"
-    assert "Software" in content, "Página Software não encontrada no dashboard"
+    assert "13_cobertura_banco.py" in content, "Página 13_cobertura_banco.py não encontrada no dashboard"
+    assert "14_observabilidade_ia.py" in content, "Página 14_observabilidade_ia.py não encontrada no dashboard"
+    assert "Saúde dos Pipelines" in content, "Label 'Saúde dos Pipelines' não encontrado no dashboard"
+    assert "Cobertura do Banco" in content, "Label 'Cobertura do Banco' não encontrado no dashboard"
+    assert "Observabilidade de IA" in content, "Label 'Observabilidade de IA' não encontrado no dashboard"
     assert "catalogo_de_fertilizantes" in content, "Pasta catalogo_de_fertilizantes não referenciada no dashboard"
     assert "macronutrientes_primarios" in content, "Pasta macronutrientes_primarios não referenciada no dashboard"
     assert "nitrogenados" in content, "Subpasta nitrogenados não referenciada no dashboard"
@@ -155,5 +160,37 @@ def test_catalogo_folder_hierarchy_exists():
     assert nit_dir.is_dir(), "Pasta nitrogenados não existe"
     assert fos_dir.is_dir(), "Pasta fosfatados não existe"
     assert pot_dir.is_dir(), "Pasta potassicos não existe"
+
+
+def test_ai_view_removes_powered_by_google_badge():
+    """Garante que as views de IA não exibem 'Powered by Google...', 'Google Gemini', emojis ou chave mascarada do servidor."""
+    views_dir = Path(__file__).resolve().parents[2] / "src" / "app" / "presentation" / "streamlit" / "views"
+    ai_view = (views_dir / "v11_fertipartner_ai.py").read_text(encoding="utf-8")
+    news_view = (views_dir / "v10_market_news.py").read_text(encoding="utf-8")
+    fert_view = (views_dir / "v_fertilizer_detail.py").read_text(encoding="utf-8")
+
+    assert "powered by google" not in ai_view.lower()
+    assert "google gemini" not in ai_view.lower()
+    assert "google gemini" not in news_view.lower()
+    assert "google gemini" not in fert_view.lower()
+    assert "🟢" not in ai_view and "🔑" not in ai_view
+    assert "get_masked_active_key" not in ai_view
+
+
+def test_clean_architecture_dependency_boundaries():
+    """Garante que domain/ e application/ nunca importam camada presentation/ e que domain/ não importa infrastructure/."""
+    src_app = Path(__file__).resolve().parents[2] / "src" / "app"
+    for py_file in (src_app / "domain").rglob("*.py"):
+        text = py_file.read_text(encoding="utf-8")
+        assert "app.presentation" not in text, f"Domain importa presentation em {py_file}"
+        assert "app.infrastructure" not in text, f"Domain importa infrastructure em {py_file}"
+        assert "import streamlit" not in text, f"Domain importa streamlit em {py_file}"
+
+    for py_file in (src_app / "application").rglob("*.py"):
+        text = py_file.read_text(encoding="utf-8")
+        assert "app.presentation" not in text, f"Application importa presentation em {py_file}"
+        assert "import streamlit" not in text, f"Application importa streamlit em {py_file}"
+
+
 
 

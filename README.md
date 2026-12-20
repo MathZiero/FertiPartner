@@ -1,107 +1,204 @@
 # FertiPartner
 
-Plataforma de inteligência de mercado, análise de dados e suporte cognitivo para a cadeia produtiva e comercial de fertilizantes agrícolas (Macronutrientes Primários N-P-K, Secundários e Micronutrientes), desenvolvida para atender produtores agrícolas, distribuidores de insumos, tradings e consultorias do agronegócio.
+Plataforma de inteligência de mercado, análise de dados reais e suporte analítico por IA para a cadeia produtiva e comercial de fertilizantes agrícolas (Macronutrientes Primários N-P-K, Secundários e Micronutrientes).
 
-O sistema ingere dados complexos de comércio exterior, produção industrial, consumo agrícola, cotações internacionais e notícias setoriais de fontes governamentais e multilaterais, processa-os através de uma arquitetura resiliente e normalizada em **Quarta Forma Normal (4NF)** no Supabase (PostgreSQL), disponibilizando visões analíticas de alta performance e um assistente especialista com inteligência artificial (**FertiPartner.AI**) baseado no Google Gemini 3.x com Function Calling e GuardRails de segurança.
-
----
-
-## Proposta de Valor e Perspectivas
-
-### 1. Perspectiva de Negócio & Agronegócio
-O Brasil é o quarto maior consumidor global de fertilizantes e importa aproximadamente **85%** de sua demanda anual. O FertiPartner resolve a assimetria de informação no setor através de:
-- **Mitigação de Riscos de Suprimento:** Mapeamento antecipado de origens, dependência de grandes polos exportadores (Rússia, Canadá, China, Marrocos) e estoques de passagem.
-- **Previsibilidade e Paridade de Troca (Barter):** Acompanhamento da relação histórica de preços entre adubos (Ureia, MAP, KCl) e sacas de grãos (soja e milho) para identificar janelas oportunas de compra para safra e safrinha.
-- **Logística Portuária e Distribuição Regional:** Monitoramento de fluxos de importação nos portos brasileiros (Paranaguá, Santos, Itaqui, Rio Grande) e consumo por estado (Mato Grosso, Paraná, Rio Grande do Sul, Goiás, etc.).
-- **Catálogo Técnico Agronômico:** Fichas completas com garantias nutricionais, limites de higroscopicidade (PCUR), sinônimos fiscais (NCM/CAS) e compatibilidade em misturas.
-
-### 2. Perspectiva de Engenharia & Solução de Software
-- **Clean Architecture & Domain-Driven Design (DDD):** Isolamento total das regras de negócio em relação a frameworks de interface, clientes HTTP e drivers de banco.
-- **Modelagem Relacional em Quarta Forma Normal (4NF):** Eliminação de dependências multivaloradas e anomalias de atualização, com separação de tabelas de fatos atômicos e dimensões.
-- **Idempotência Criptográfica (SHA-256):** Cada lote de dados coletado possui cálculo de `payload_hash`, impedindo inserções duplicadas e assegurando auditabilidade contínua.
-- **Segurança Nativa via Row Level Security (RLS):** Permissões restritas de leitura pública e escrita restrita a tokens de serviço autenticados.
-- **FertiPartner.AI com GuardRails:** RAG quantitativo determinístico acoplado a Function Calling que elimina alucinações numéricas, operando com baixa latência (`thinkingLevel: LOW`), suporte a `thoughtSignature` e blindagem pré-inferência contra Prompt Injections e desvios de escopo.
-- **Desenvolvimento Orientado a Testes (TDD):** Mais de 165 testes unitários automatizados cobrindo entidades de domínio, orquestração de IA, clientes de rede e integridade de páginas.
+Este documento concentra **toda a documentação conceitual, regras metodológicas, glossário de unidades, arquitetura de software e políticas operacionais** do FertiPartner, mantendo a interface do aplicativo limpa e focada em dados reais.
 
 ---
 
-## Funcionalidades da Plataforma
+## Proposta de Valor
 
-### 1. Catálogo Estruturado de Fertilizantes (13 Painéis Dedicados)
-Páginas analíticas completas organizadas em submenus na barra lateral:
-- **Macronutrientes Primários — Nitrogenados (N):** Ureia, Amônia Anidra, Nitrato de Amônio e Sulfato de Amônio.
-- **Macronutrientes Primários — Fosfatados (P):** Fosfato Monoamônico (MAP), Fosfato Diamônico (DAP), Superfosfato Simples (SSP), Superfosfato Triplo (TSP) e Rocha Fosfática.
-- **Macronutrientes Primários — Potássicos (K):** Cloreto de Potássio (KCl) e Sulfato de Potássio (SOP).
-- **Macronutrientes Secundários:** Enxofre Elementar Pastilhado.
-- **Micronutrientes:** Painel estratégico de Zinco (Zn), Boro (B), Cobre (Cu), Manganês (Mn), Molibdênio (Mo) e Cobalto (Co).
+### Perspectiva de Agronegócio
+O Brasil é o quarto maior consumidor global de fertilizantes e depende fortemente de importações para suprir a demanda das safras. O FertiPartner centraliza dados oficiais para apoiar decisões de:
+- **Mitigação de Risco de Suprimento:** monitoramento de volumes aduaneiros, origens exportadoras e concentração global de oferta (HHI).
+- **Acompanhamento de Preços e Paridades:** séries reais de cotações, índices de preços ao produtor (FRED PPI), insumos energéticos (Henry Hub) e paridades relativas com bandas estatísticas (`±1σ`).
+- **Logística e Distribuição no Brasil:** fluxos bilaterais, balanço físico nacional (produção doméstica vs. importações) e distribuição por Unidade Federativa (UF).
+- **Referência Agronômica:** fichas técnicas com fórmulas químicas, garantias nutricionais, limites de higroscopicidade (PCUR) e códigos fiscais (NCM/HS/CAS).
 
-Cada painel dedicado conta com:
-- Mapa mundi coroplético interativo com alternância entre Produção, Exportação e Importação.
-- Diagrama de Fluxos Bilaterais Sankey (Top 10 rotas globais ponderadas por volume ou valor).
-- Séries históricas de cotações internacionais com médias móveis trimestrais (3M).
-- Balanço físico nacional (Produção Interna vs. Importações) e taxa de dependência externa (%).
-- Ficha técnica agronômica, propiedades físico-químicas e cuidados de PCUR/armazenagem.
-
-### 2. Módulo de Inteligência de Mercado
-- **Análises & Comparações:**
-  - Comparador dinâmico de preços nominais e indexados em Base 100.
-  - Calculadora de paridades e ratios livres (ex.: DAP/Ureia, KCl/Ureia) com bandas estatísticas de Bollinger ($\pm 1\sigma$).
-  - Indicador Herfindahl-Hirschman (HHI) de concentração e risco geopolítico da oferta global.
-  - Demanda regional e entregas por Unidade Federativa brasileira.
-  - Matriz estatística multidimensional de correlação linear de Pearson e volatilidade anualizada (CV %).
-- **Radar de Notícias NPK (Últimos 180 Dias):**
-  - Captura contínua via Google News RSS com agregação de múltiplos feeds por tópicos estratégicos e corte temporal de 180 dias.
-  - Barômetros semicirculares em Plotly para os 5 tópicos estratégicos: Frete & Logística, Produção Industrial, Consumo & Demanda, Preços & Mercado e Geopolítica.
-  - Diagnóstico automatizado em 3 estados (*Melhorando*, *Estável*, *Piorando*) e pontuação quantitativa líquida de -10 a +10 pontos.
-- **FertiPartner.AI:**
-  - Assistente conversacional especialista em nutrição vegetal e macroeconomia agrícola.
-  - Integração com a família de modelos **Google Gemini 3.x Flash** (`gemini-3.6-flash`, `gemini-3.8-flash`).
-  - Execução de 6 ferramentas analíticas conectadas ao banco de dados relacional.
-  - **AIGuardrails:** Blindagem determinística contra Prompt Injections, tentativas de Jailbreak ("DAN", override de regras), exfiltração de system prompt e contenção estrita de escopo ao agronegócio.
-
-### 3. Módulo de Infraestrutura & Governança
-- **Observabilidade:** Monitoramento do status operacional das fontes de dados (MDIC, Comtrade, FAOSTAT, FRED, Google News RSS), logs de rotinas de ingestão (`data_collection_runs`), matriz de consistência temporal e SLAs.
-- **Software:** Documentação interativa detalhando a Clean Architecture, modelagem 4NF, esteira de TDD e especificações de IA.
-- **Documentação (README):** Renderização direta deste arquivo no Streamlit para consulta rápida em tempo de execução.
+### Princípio de Dados Reais
+A aplicação opera **exclusivamente com dados reais** persistidos no Supabase (PostgreSQL) e feeds RSS públicos. Quando não há dados coletados para um período, produto ou tabela, a interface exibe explicitamente **"Dados insuficientes"** em vez de valores fictícios ou interpolados.
 
 ---
 
-## Arquitetura do Software
+## Arquitetura do Software (Clean Architecture)
 
-O projeto segue estritamente a **Clean Architecture**:
+O projeto segue rigorosamente a **Clean Architecture** com fluxo unidirecional de dependências:
+
+```text
+Presentation (Streamlit Views & Cache Adapters)
+      │ chama
+      ▼
+Application (Use Cases, Query Services, AI Orchestrator & ToolRegistry)
+      │ coordena                      ▲ implementa (Ports/Protocols)
+      ▼                               │
+Domain (Regras Puras, Analytics,     Infrastructure (Supabase 4NF, Collectors,
+        Sentiment, Guardrails,        Google News RSS, GeminiClient, AI Store)
+        Credentials, Ports)
+```
+
+### Estrutura de Diretórios
 
 ```text
 FertiPartner/
-├── docs/                      # Documentação de arquitetura, ADRs e requisitos
-├── infrastructure/            # Configurações de infraestrutura e migrações SQL
-│   └── supabase/              # Schema 4NF, tabelas de fatos, views e políticas RLS
-├── scripts/                   # Utilitários CLI de ingestão, tokens e manutenção
+├── docs/                                # Documentação de arquitetura, ADRs e engenharia
+├── infrastructure/supabase/             # Schema 4NF, views analíticas, RLS e migrações SQL
+├── plans/                               # Planos ativos e concluídos de engenharia
+├── scripts/                             # Coletores CLI, smart_collect e manutenção
 ├── src/
-│   ├── main.py                # Ponto de entrada da aplicação
+│   ├── domain/                          # Catálogo agronômico canônico e especificações fixas
 │   └── app/
-│       ├── domain/            # Regras de negócio puras (sem dependências externas)
-│       │   ├── entities/      # Entidades agronômicas e de mercado
-│       │   └── ai/            # Entidades de chat, tools schema, prompts e AIGuardrails
-│       ├── application/       # Casos de uso e orquestração
-│       │   ├── use_cases/     # Briefing executivo, diagnósticos de produtos
-│       │   │   └── ai/        # CopilotOrchestrator e ToolExecutor
-│       ├── infrastructure/    # Adaptadores externos, APIs e banco de dados
-│       │   ├── ai/            # Cliente Google Gemini 3.x com thoughtSignature e retentativa
-│       │   ├── collectors/    # Coletores para MDIC, UN Comtrade, FAOSTAT e FRED
-│       │   ├── http/          # Cliente HTTP resiliente com retentativas exponenciais e jitter
-│       │   └── supabase/      # Repositórios PostgREST e mapeamento 4NF
-│       └── presentation/      # Interface gráfica e serviços da UI
-│           └── streamlit/     # Dashboard, páginas (pages/), views (views/) e estilos (styles.py)
-└── tests/
-    ├── conftest.py            # Fixtures globais do pytest
-    └── unit/                  # Suíte de mais de 165 testes unitários rápidos e isolados
+│       ├── domain/
+│       │   ├── ai/                      # Entidades, Ports (Protocols), Credentials (SecretApiKey),
+│       │   │                            # Tools Schema, Prompts e AIGuardrails multi-turno
+│       │   ├── analytics/               # Regras puras de mercado, comparativos (HHI, ±1σ, CV%)
+│       │   │                            # e métricas de observabilidade
+│       │   └── news/                    # Categorização e cálculo léxico de sentimento
+│       ├── application/
+│       │   └── use_cases/
+│       │       ├── ai/                  # FertiPartnerAIOrchestrator, ToolRegistry,
+│       │       │                        # ProductDiagnosticUseCase, ExecutiveBriefingUseCase,
+│       │       │                        # SessionRateLimiter
+│       │       ├── market/              # MarketQueryService (compartilhado por UI e IA)
+│       │       └── news/                # NewsQueryService (compartilhado por UI e IA)
+│       ├── infrastructure/
+│       │   ├── ai/                      # GeminiClient (header auth, circuit breaker, SSE),
+│       │   │                            # SupabaseAIStore (cache persistente + telemetria)
+│       │   ├── collectors/              # MDIC Comex Stat, UN Comtrade, FAOSTAT, FRED, World Bank
+│       │   ├── http/                    # Cliente HTTP resiliente com backoff exponencial e jitter
+│       │   ├── news/                    # GoogleNewsRssClient
+│       │   └── supabase/                # SupabaseClientManager, SupabaseMarketRepository
+│       └── presentation/streamlit/
+│           ├── components/              # Componentes visuais puros (sem lógica de negócio)
+│           ├── pages/                   # Pontos de entrada de rotas
+│           ├── services/                # Adaptadores finos de cache (@st.cache_data / @st.cache_resource)
+│           └── views/                   # Vistas limpas de apresentação
+└── tests/                               # Suíte automatizada TDD (450+ testes unitários)
 ```
 
-### Regras de Dependência:
-- `Domain` não depende de nenhuma camada externa.
-- `Application` depende exclusivamente de `Domain` e abstrações de infraestrutura.
-- `Infrastructure` implementa os contratos e serviços externos.
-- `Presentation` consome `Application` e expõe a experiência analítica.
+### Regras de Dependência
+- **`domain/`**: zero dependências de infraestrutura ou apresentação.
+- **`application/`**: depende exclusivamente de `domain/` e abstrações (`Protocols`).
+- **`infrastructure/`**: implementa contratos de persistência, APIs externas e LLM.
+- **`presentation/`**: apenas renderização visual e cache fino de sessão/UI — **nenhuma regra de negócio** reside no front-end.
+
+---
+
+## Modelagem de Dados (4NF no Supabase / PostgreSQL)
+
+O banco adota **Quarta Forma Normal (4NF)** com Row Level Security (RLS) ativo (leitura pública via `anon`, escrita restrita à `service_role`):
+
+- **Tabelas de Fatos:**
+  - `trade_records`: fluxos bilaterais de comércio exterior (volume padronizado em MT, valor USD, `period_start_date`, `period_type`).
+  - `brazil_trade_details`: detalhamento aduaneiro brasileiro por UF.
+  - `production_records`: volumes anuais de produção industrial por país e fertilizante.
+  - `price_records`: séries históricas de preços e índices com preservação de unidade original (`MT`, `INDEX_PTS`, `MMBTU`).
+  - `consumption_records`: balanço e consumo agrícola.
+  - `country_indicators`: indicadores macroeconômicos e agrícolas por país.
+- **Governança, Auditoria e IA:**
+  - `data_sources` e `data_collection_runs`: cadastro de provedores e trilha de auditoria das coletas.
+  - `raw_data`: payloads brutos sanitizados com idempotência por `payload_hash` (SHA-256) e upsert por `(source_id, endpoint_url)`.
+  - `ai_insights_cache`: cache persistente de diagnósticos e briefings vinculado à versão da última coleta.
+  - `ai_telemetry_logs`: telemetria operacional de latência, taxa de sucesso, fallback, cache hit, guardrails e tokens.
+
+---
+
+## Fontes de Dados & Políticas Operacionais (SLAs)
+
+- **MDIC Comex Stat:** atualização mensal consolidada da balança comercial brasileira por NCM e UF (geralmente até o 10º dia útil do mês subsequente).
+- **UN Comtrade:** matrizes bilaterais anuais e mensais globais por código HS (6 dígitos).
+- **FAOSTAT:** censo anual de produção industrial e indicadores agrícolas globais (defasagem estrutural típica de 1 a 2 anos).
+- **FRED (Federal Reserve Economic Data):** séries mensais de índices PPI de fertilizantes (Base 100) e Gás Natural Henry Hub (`USD/MMBtu`).
+- **World Bank:** indicadores agrícolas e econômicos por país.
+- **Google News RSS:** captura sob demanda de publicações setoriais em português com corte temporal de até 180 dias (e recorte de 7 dias para o Briefing Semanal).
+- **Proteção contra Assimetria Temporal:** quando há registros de importação para um ano mas a produção nacional ainda não foi publicada pelo censo, o balanço brasileiro é marcado como `PENDING_PRODUCTION` e os campos de consumo aparente e dependência externa permanecem `null` (`Dados insuficientes`), evitando falsas taxas de 0% ou 100%.
+
+---
+
+## Arquitetura do FertiPartner.AI
+
+### Desacoplamento (Ports & Adapters)
+- Os casos de uso (`FertiPartnerAIOrchestrator`, `ProductDiagnosticUseCase`, `ExecutiveBriefingUseCase`) dependem exclusivamente dos protocols `LLMGateway`, `MarketDataPort`, `NewsDataPort`, `AICachePort` e `AITelemetryPort`.
+- Todas as consultas a dados passam pelo `ToolRegistry`, compartilhando os mesmos serviços de aplicação da interface (`MarketQueryService` e `NewsQueryService`).
+
+### Ferramentas Analíticas Reais (9 Tools)
+1. `get_fertilizer_technical_spec`: ficha agronômica canônica (fórmula, NCM, CAS, garantias, PCUR).
+2. `get_price_trends`: séries históricas preservando unidade real (`USD/MT`, `Índice PPI`, `USD/MMBtu`) agrupadas por benchmark.
+3. `get_trade_and_import_flows`: fluxos bilaterais filtrados por `flow_type` (`IMPORT`/`EXPORT`) e ano, ordenados por volume.
+4. `get_brazil_supply_balance`: consumo aparente, produção nacional, importações e dependência externa (preservando `null` quando pendente).
+5. `get_global_production_rankings`: ranking de países produtores com cálculo determinístico de market share e **HHI**.
+6. `get_brazil_uf_distribution`: participação real por Unidade Federativa (UF).
+7. `get_data_coverage`: volume real por tabela e horário da última coleta no Supabase.
+8. `get_recent_news_7d`: notícias filtradas por tópico, nutriente e janela configurável em dias (`7` no briefing semanal, até `180` no chat).
+9. `get_market_sentiment_barometers`: pontuação quantitativa dos 5 barômetros setoriais.
+
+### Segurança de API Keys (BYOK) & Guardrails
+- **Credenciais endurecidas:** `SecretApiKey` valida formato e nunca expõe o segredo em `repr`/`str`; `scrub_secret()` remove qualquer vazamento acidental em mensagens de erro ou logs.
+- **Cabeçalho HTTP seguro:** a chave é enviada exclusivamente via header `x-goog-api-key` (nunca via query string `?key=`).
+- **BYOK em memória de sessão:** o usuário pode configurar sua própria chave no popover **Configurações** do chat; a chave fica apenas em `st.session_state`, nunca é gravada em disco/cache, e a chave padrão do servidor jamais tem prefixo ou sufixo exibido na tela.
+- **Rate Limiting:** `SessionRateLimiter` protege a chave compartilhada de infraestrutura por janela móvel; usuários com BYOK utilizam a própria cota.
+- **AIGuardrails Multi-Turno e Anti Indirect Prompt Injection:**
+  - Bloqueio determinístico de prompt injection, jailbreak e exfiltração de instruções.
+  - Suporte a perguntas de acompanhamento contextual em conversas ativas (*"E em 2023?"*, *"Compare os dois"*, *"Resuma em tabela"*).
+  - Sanitização e delimitação `<untrusted_external_data>` para conteúdos externos vindos de RSS antes do envio ao LLM.
+
+### Resiliência, Structured Outputs, Streaming & Telemetria
+- **Circuit Breaker por modelo:** modelos que retornam HTTP 429 ou 404 entram em cooldown automático, evitando latência repetida.
+- **Retentativa com backoff exponencial + jitter:** mitiga picos transitórios (HTTP 503).
+- **Compactação de histórico e síntese obrigatória:** resultados antigos de ferramentas são compactados para controle de tokens; ao atingir `MAX_TOOL_TURNS`, o orquestrador executa uma síntese final sem ferramentas.
+- **Structured Outputs + Cache Persistente:** Diagnósticos de Produto e Briefings Semanais utilizam schema JSON validado e cache em `ai_insights_cache` (com fallback em memória) invalidado automaticamente pela versão da última coleta.
+- **Streaming SSE:** `GeminiClient.stream_content` suporta leitura incremental via `:streamGenerateContent?alt=sse`.
+- **Observabilidade de IA:** métricas de latência, taxa de sucesso, fallback, cache hit, guardrails, tokens e ferramentas acionadas disponíveis na página **Infraestrutura > Observabilidade de IA**.
+
+---
+
+## Metodologia dos Indicadores Analíticos
+
+### Análise de Sentimento de Notícias (NLP Léxico)
+1. **Extração:** títulos e resumos das matérias captadas no feed RSS dos últimos 180 dias.
+2. **Segmentação:** classificação em 5 eixos (`Frete & Logística`, `Produção & Indústria`, `Consumo & Demanda`, `Preços & Mercado`, `Geopolítica & Comércio`) e por grupo nutricional.
+3. **Pontuação Contínua:** polaridade líquida ponderada por fator de confiança na escala de **-10.0 a +10.0 pontos**:
+   - **Melhorando:** `>= +1.5 pts`
+   - **Estável:** entre `-1.4` e `+1.4 pts`
+   - **Piorando:** `<= -1.5 pts`
+
+### Indicadores Estatísticos e de Mercado
+- **Índice Base 100:** normalização de séries de preços pelo primeiro valor da janela selecionada (`valor_t / valor_0 * 100`).
+- **Paridade & Bandas (`±1σ`):** razão `A ÷ B` exclusivamente entre séries de mesma unidade, comparada à média histórica e desvio padrão (`±1σ`).
+- **Índice Herfindahl-Hirschman (HHI):** soma dos quadrados das participações percentuais (`sum(share_i^2)`):
+  - `> 2.500 pts`: alta concentração (risco geopolítico elevado);
+  - `1.500 a 2.500 pts`: concentração moderada;
+  - `< 1.500 pts`: mercado competitivo.
+- **Correlação de Pearson (`r`):** correlação linear entre séries temporais reais na mesma unidade (`-1.0` a `+1.0`).
+- **Volatilidade (`CV %`):** coeficiente de variação (`desvio_padrão / média * 100`).
+
+---
+
+## Glossário de Unidades e Termos Aduaneiros
+
+- **MT (ou t):** Tonelada Métrica (`1.000 kg`).
+- **k MT / M MT:** Milhares / Milhões de Toneladas Métricas.
+- **USD/MT:** Dólares americanos por tonelada métrica de produto físico.
+- **Índice PPI (Base 100):** Producer Price Index (índice de preço ao produtor dos EUA via FRED — não equivale a USD/MT).
+- **USD/MMBtu:** Dólares por milhão de BTUs (referência de gás natural Henry Hub).
+- **% p/p:** Porcentagem em massa do nutriente garantido no fertilizante (ex.: Ureia `46% N`).
+- **FOB (Free On Board):** preço da mercadoria embarcada no porto de origem (sem frete marítimo internacional).
+- **CFR (Cost and Freight):** preço da mercadoria incluindo frete marítimo até o porto de destino.
+- **NCM (8 dígitos):** Nomenclatura Comum do Mercosul utilizada pela Receita Federal e MDIC.
+- **HS Code (6 dígitos):** Sistema Harmonizado internacional (UN Comtrade).
+- **CAS RN:** Chemical Abstracts Service Registry Number (identificador químico único).
+- **PCUR:** Ponto Crítico de Umidade Relativa — limite de umidade do ar acima do qual o fertilizante absorve água e empedra.
+
+---
+
+## Módulos da Interface
+
+- **Visão Geral:** `Início` (status real e acesso rápido) e `Documentação (README)`.
+- **Catálogo de Fertilizantes:** 13 painéis dedicados (Nitrogenados, Fosfatados, Potássicos, Secundários e Micronutrientes).
+- **Inteligência:** `Análises & Comparações`, `Radar de Notícias NPK` e `FertiPartner.AI`.
+- **Infraestrutura:**
+  - `Saúde dos Pipelines`: status por provedor em cards e histórico filtrável de coletas.
+  - `Cobertura do Banco`: volume real por tabela e heatmap temporal Fertilizante × Ano.
+  - `Observabilidade de IA`: latência, cache hit, fallbacks, guardrails e uso de ferramentas.
 
 ---
 
@@ -109,92 +206,50 @@ FertiPartner/
 
 ### Pré-requisitos
 - **Python 3.13+**
-- **uv** (gerenciador de dependências e ambientes virtuais ultrarrápido da Astral)
+- **uv** (gerenciador de dependências)
 
 ### Instalação
-1. Clone o repositório:
-   ```bash
-   git clone https://github.com/MathZiero/FertiPartner.git
-   cd FertiPartner
-   ```
+```bash
+git clone https://github.com/MathZiero/FertiPartner.git
+cd FertiPartner
+uv sync
+```
 
-2. Crie o ambiente virtual e sincronize as dependências:
-   ```bash
-   uv sync
-   ```
-
-### Configuração de Variáveis de Ambiente
-Crie um arquivo `.env` na raiz do projeto com as suas credenciais:
-
+### Variáveis de Ambiente (`.env`)
 ```dotenv
-# Supabase / PostgreSQL (4NF Data Layer)
+# Supabase / PostgreSQL
 SUPABASE_URL="https://seu-projeto.supabase.co"
 SUPABASE_KEY="sua-chave-anon-publica"
 SUPABASE_SERVICE_ROLE_KEY="sua-chave-service-role-admin"
 
-# Google Gemini API (FertiPartner.AI)
-# Obtenha gratuitamente em: https://aistudio.google.com/app/apikey
-GEMINI_API_KEY="AIzaSy..."
+# API de IA (FertiPartner.AI — opcional se o usuário usar BYOK)
+GEMINI_API_KEY="sua-chave-de-api"
 
-# APIs Externas (Ingestão)
-FRED_API_KEY="sua-chave-api-fred"
-COMTRADE_API_KEY="sua-chave-api-un-comtrade"
-
-# FAOSTAT (Opcional - para renovação automática de token)
+# APIs Externas de Coleta
+FRED_API_KEY="sua-chave-fred"
+COMTRADE_API_KEY="sua-chave-comtrade"
 FAOSTAT_USERNAME="seu-usuario-fao"
 FAOSTAT_PASSWORD="sua-senha-fao"
-FAOSTAT_TOKEN="seu-jwt-token"
 ```
 
----
-
-## Execução
-
-### 1. Iniciar o Painel Streamlit
+### Execução
 ```bash
-# Execução direta via uv:
+# Iniciar o painel Streamlit
 uv run streamlit run src/app/presentation/streamlit/dashboard.py
 
-# Ou via script auxiliar:
-uv run python scripts/run_dashboard.py
-```
-Acesse no navegador: `http://localhost:8501`.
+# Coleta inteligente de gaps
+uv run python scripts/smart_collect.py --mode auto
 
-### 2. Ingestão de Dados (Pipelines)
-```bash
-# Executar todos os coletores de dados:
-uv run python scripts/populate_database.py --all
+# Suíte de testes unitários (TDD)
+uv run pytest tests/unit -q
 
-# Ou executar coletores específicos:
-uv run python scripts/populate_database.py --source comex
-uv run python scripts/populate_database.py --source comtrade
-uv run python scripts/populate_database.py --source faostat
-uv run python scripts/populate_database.py --source fred
-```
-
-### 3. Migrações e Verificação de Integridade 4NF
-```bash
-uv run python scripts/apply_supabase_migrations.py --check
+# Verificação estática de tipos
+uv run pyright
 ```
 
 ---
 
-## Testes Automatizados (TDD)
-
-A suíte de testes unitários conta com **165+ testes automatizados**, executados sem dependência de rede externa ou credenciais ativas:
-
-```bash
-# Executar toda a suíte de testes unitários:
-uv run pytest tests/unit
-
-# Executar testes com relatório detalhado:
-uv run pytest tests/unit -v
-```
-
----
-
-## Licença e Diretrizes
-Este projeto adota padrões estritos de governança:
-- Branches de desenvolvimento específicas (ex.: `feature/...`).
-- Proibição de emojis em textos e relatórios institucionais para manutenção de tom corporativo.
-- Conformidade integral com as diretrizes do `AGENTS.md`.
+## Diretrizes de Engenharia
+- Seguir estritamente `AGENTS.md`, `skills/tdd/skill.md` e `skills/ci-cd/skill.md`.
+- Sem emojis na interface e relatórios institucionais.
+- Sem credenciais em logs, URLs ou repositórios.

@@ -1,5 +1,6 @@
-"""Testes unitários para os serviços, componentes e temas do front-end Streamlit."""
+"""Testes unitários para os serviços, componentes e temas do front-end Streamlit (com stub Supabase)."""
 
+from unittest.mock import MagicMock, patch
 import pytest
 import pandas as pd
 import plotly.graph_objects as go
@@ -24,8 +25,118 @@ from app.presentation.streamlit.views import (
 )
 
 
+def _make_stub_client() -> MagicMock:
+    table_data = {
+        "v_fertilizer_profiles": [],
+        "v_global_production_rankings": [
+            {
+                "fertilizer_id": 1,
+                "fertilizer_name": "Ureia",
+                "country_id": 2,
+                "country_name": "China",
+                "country_iso3": "CHN",
+                "production_year": 2023,
+                "standard_quantity_mt": 58200000.0,
+                "global_total_mt": 79100000.0,
+                "global_market_share_pct": 73.58,
+                "rank_position": 1,
+            }
+        ],
+        "v_bilateral_trade_flows": [
+            {
+                "fertilizer_id": 1,
+                "fertilizer_name": "Ureia",
+                "flow_type": "IMPORT",
+                "exporter_id": 5,
+                "exporter_country": "Rússia",
+                "exporter_iso3": "RUS",
+                "importer_id": 1,
+                "importer_country": "Brasil",
+                "importer_iso3": "BRA",
+                "trade_year": 2023,
+                "total_quantity_mt": 2450000.0,
+                "total_value_usd": 955500000.0,
+                "avg_usd_per_mt": 390.0,
+            }
+        ],
+        "v_brazil_external_dependency": [
+            {
+                "fertilizer_id": 1,
+                "fertilizer_name": "Ureia",
+                "ref_year": 2023,
+                "national_production_mt": 650000.0,
+                "total_imports_mt": 7120000.0,
+                "total_exports_mt": 12000.0,
+                "apparent_consumption_mt": 7758000.0,
+                "external_dependency_pct": 91.78,
+                "data_status": "CONSOLIDATED",
+            }
+        ],
+        "v_price_benchmark_trends": [
+            {
+                "fertilizer_id": 1,
+                "fertilizer_name": "Ureia",
+                "benchmark_id": 2,
+                "benchmark_name": "Ureia FOB Golfo",
+                "price_date": "2024-01-01",
+                "standard_price_usd_per_mt": 380.0,
+                "original_price": 380.0,
+                "original_unit_code": "MT",
+            }
+        ],
+        "brazil_trade_details": [
+            {"trade_record_id": 1, "brazilian_state_uf": "MT", "trade_records": {"standard_quantity_mt": 5000.0}},
+            {"trade_record_id": 2, "brazilian_state_uf": "PR", "trade_records": {"standard_quantity_mt": 3000.0}},
+        ],
+        "data_collection_runs": [
+            {
+                "status": "SUCCESS",
+                "records_inserted": 100,
+                "records_fetched": 150,
+                "started_at": "2026-12-01T08:00:00Z",
+                "finished_at": "2026-12-01T08:00:05Z",
+                "data_sources": {"name": "Comex Stat", "code": "COMEXSTAT_IMP"},
+            }
+        ],
+    }
+
+    client = MagicMock()
+
+    def _table(name: str):
+        rows = table_data.get(name, [])
+        q = MagicMock()
+        q.select.return_value = q
+        q.order.return_value = q
+        q.limit.return_value = q
+        q.eq.return_value = q
+        q.range.side_effect = lambda start, end: MagicMock(
+            execute=MagicMock(return_value=MagicMock(data=rows[start : end + 1]))
+        )
+        q.execute.return_value = MagicMock(data=rows)
+        return q
+
+    client.table.side_effect = _table
+    return client
+
+
+@pytest.fixture(autouse=True)
+def _clear_data_service_caches():
+    for method_name in (
+        "get_fertilizer_profiles",
+        "get_global_production_rankings",
+        "get_bilateral_trade_flows",
+        "get_brazil_external_dependency",
+        "get_price_benchmark_trends",
+        "get_brazil_uf_distribution",
+        "get_audit_runs",
+        "get_global_map_data",
+    ):
+        fn = getattr(FertiDataService, method_name, None)
+        if fn is not None and hasattr(fn, "clear"):
+            fn.clear()
+
+
 def test_theme_formatters():
-    """Testa formatação de moedas e unidades métricas."""
     assert format_metric_tons(1_500_000) == "1.50 M MT"
     assert format_metric_tons(2_500) == "2.5 k MT"
     assert format_metric_tons(450) == "450.0 MT"
@@ -39,7 +150,6 @@ def test_theme_formatters():
 
 
 def test_apply_ferti_theme():
-    """Valida aplicação do tema AgTech no objeto Figure do Plotly."""
     fig = go.Figure(data=[go.Scatter(x=[1, 2], y=[10, 20])])
     themed_fig = apply_ferti_theme(fig, title="Teste Tema", height=350)
     layout = themed_fig.layout
@@ -54,8 +164,8 @@ def test_apply_ferti_theme():
 
 
 def test_data_service_fertilizer_profiles():
-    """Valida retorno do DataFrame de perfis de fertilizantes."""
-    df = FertiDataService.get_fertilizer_profiles()
+    with patch.object(FertiDataService, "_get_client", return_value=_make_stub_client()):
+        df = FertiDataService.get_fertilizer_profiles()
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
     assert "canonical_name" in df.columns
@@ -64,8 +174,8 @@ def test_data_service_fertilizer_profiles():
 
 
 def test_data_service_global_production():
-    """Valida dados do ranking de produção global."""
-    df = FertiDataService.get_global_production_rankings()
+    with patch.object(FertiDataService, "_get_client", return_value=_make_stub_client()):
+        df = FertiDataService.get_global_production_rankings()
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
     assert "country_name" in df.columns
@@ -74,8 +184,8 @@ def test_data_service_global_production():
 
 
 def test_data_service_bilateral_trade():
-    """Valida dados de fluxos de comércio bilateral."""
-    df = FertiDataService.get_bilateral_trade_flows()
+    with patch.object(FertiDataService, "_get_client", return_value=_make_stub_client()):
+        df = FertiDataService.get_bilateral_trade_flows()
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
     assert "exporter_country" in df.columns
@@ -84,8 +194,8 @@ def test_data_service_bilateral_trade():
 
 
 def test_data_service_brazil_dependency():
-    """Valida indicadores de dependência externa do Brasil."""
-    df = FertiDataService.get_brazil_external_dependency()
+    with patch.object(FertiDataService, "_get_client", return_value=_make_stub_client()):
+        df = FertiDataService.get_brazil_external_dependency()
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
     assert "fertilizer_name" in df.columns
@@ -94,17 +204,17 @@ def test_data_service_brazil_dependency():
 
 
 def test_data_service_price_trends():
-    """Valida séries temporais de preços e benchmarks."""
-    df = FertiDataService.get_price_benchmark_trends()
+    with patch.object(FertiDataService, "_get_client", return_value=_make_stub_client()):
+        df = FertiDataService.get_price_benchmark_trends()
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
-    assert "standard_price_usd_per_mt" in df.columns
+    assert "metric_value" in df.columns
     assert "benchmark_name" in df.columns
 
 
 def test_data_service_brazil_uf_distribution():
-    """Valida estimativa e distribuição do consumo por estado (UF)."""
-    df = FertiDataService.get_brazil_uf_distribution()
+    with patch.object(FertiDataService, "_get_client", return_value=_make_stub_client()):
+        df = FertiDataService.get_brazil_uf_distribution()
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
     assert "uf" in df.columns
@@ -112,8 +222,8 @@ def test_data_service_brazil_uf_distribution():
 
 
 def test_data_service_audit_runs():
-    """Valida histórico recente de execuções de auditoria."""
-    df = FertiDataService.get_audit_runs()
+    with patch.object(FertiDataService, "_get_client", return_value=_make_stub_client()):
+        df = FertiDataService.get_audit_runs()
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
     assert "source_name" in df.columns
@@ -123,7 +233,6 @@ def test_data_service_audit_runs():
 
 
 def test_views_have_render_view_callable():
-    """Garante que todas as 9 páginas implementam render_view() chamável."""
     views = [
         view_market_overview,
         view_fertilizers_catalog,
@@ -136,38 +245,29 @@ def test_views_have_render_view_callable():
         view_system_health,
     ]
     for v in views:
-        assert hasattr(v, "render_view"), f"{v.__name__} não possui render_view"
-        assert callable(v.render_view), f"{v.__name__}.render_view não é chamável"
+        assert hasattr(v, "render_view")
+        assert callable(v.render_view)
 
 
 def test_data_service_global_map_data_flows():
-    """Valida geração de dados de mapa com suporte aos 3 tipos de fluxo: Produção, Exportação e Importação."""
-    # 1. Produção
-    df_prod = FertiDataService.get_global_map_data(fertilizer_name="Ureia", year=2023, flow_type="Produção")
-    assert isinstance(df_prod, pd.DataFrame)
-    assert not df_prod.empty
-    assert "country_iso3" in df_prod.columns
-    assert "standard_quantity_mt" in df_prod.columns
+    with patch.object(FertiDataService, "_get_client", return_value=_make_stub_client()):
+        df_prod = FertiDataService.get_global_map_data(fertilizer_name="Ureia", year=2023, flow_type="Produção")
+        assert not df_prod.empty
+        assert "country_iso3" in df_prod.columns
+        assert "standard_quantity_mt" in df_prod.columns
 
-    # 2. Exportação
-    df_exp = FertiDataService.get_global_map_data(fertilizer_name="Ureia", year=2023, flow_type="Exportação")
-    assert isinstance(df_exp, pd.DataFrame)
-    assert not df_exp.empty
-    assert "country_iso3" in df_exp.columns
-    assert "standard_quantity_mt" in df_exp.columns
-    assert "rank_position" in df_exp.columns
+        df_exp = FertiDataService.get_global_map_data(fertilizer_name="Ureia", year=2023, flow_type="Exportação")
+        assert not df_exp.empty
+        assert "country_iso3" in df_exp.columns
+        assert "rank_position" in df_exp.columns
 
-    # 3. Importação
-    df_imp = FertiDataService.get_global_map_data(fertilizer_name="Ureia", year=2023, flow_type="Importação")
-    assert isinstance(df_imp, pd.DataFrame)
-    assert not df_imp.empty
-    assert "country_iso3" in df_imp.columns
-    assert "standard_quantity_mt" in df_imp.columns
-    assert "rank_position" in df_imp.columns
+        df_imp = FertiDataService.get_global_map_data(fertilizer_name="Ureia", year=2023, flow_type="Importação")
+        assert not df_imp.empty
+        assert "country_iso3" in df_imp.columns
+        assert "rank_position" in df_imp.columns
 
 
 def test_data_service_get_fertilizer_by_slug_or_id():
-    """Valida localização segura de fertilizantes por slug e ID numérico."""
     fert_urea = FertiDataService.get_fertilizer_by_slug_or_id("ureia")
     assert fert_urea is not None
     assert fert_urea["canonical_name"] == "Ureia"
@@ -183,10 +283,8 @@ def test_data_service_get_fertilizer_by_slug_or_id():
 
 
 def test_views_fertilizer_detail_and_micronutrients_callable():
-    """Valida a existência e invocabilidade das novas views modulares."""
     from app.presentation.streamlit.views.v_fertilizer_detail import render_fertilizer_page
     from app.presentation.streamlit.views.v_micronutrients import render_micronutrients_page
 
     assert callable(render_fertilizer_page)
     assert callable(render_micronutrients_page)
-

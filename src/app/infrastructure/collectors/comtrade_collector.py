@@ -1,8 +1,11 @@
 """Coletor de fluxos de comércio bilateral global de fertilizantes (UN Comtrade).
 
-Suporta descoberta dinâmica de fertilizantes via banco de dados e ranqueamento
-automático dos Top 10 países exportadores e importadores por produto.
+Suporta descoberta dinâmica de fertilizantes via banco de dados, filtragem estrita de totais
+bilaterais (partner2Code=0, motCode=0, customsCode=C00), agregação por soma sem sobrescrita
+e controle de orçamento de requisições para respeitar a cota diária da API da ONU.
 """
+
+from __future__ import annotations
 
 import logging
 import os
@@ -36,6 +39,95 @@ DEFAULT_HS_FERTILIZER_MAP: dict[str, int] = {
     "250300": 12,  # Enxofre Elementar
 }
 
+# Mapeamento M49 (incluindo códigos históricos da UN Comtrade) -> (ISO2, ISO3, Nome)
+M49_ISO_FALLBACK: dict[int, tuple[str, str, str]] = {
+    12: ("DZ", "DZA", "Argélia"),
+    32: ("AR", "ARG", "Argentina"),
+    36: ("AU", "AUS", "Austrália"),
+    40: ("AT", "AUT", "Áustria"),
+    48: ("BH", "BHR", "Bahrein"),
+    50: ("BD", "BGD", "Bangladesh"),
+    56: ("BE", "BEL", "Bélgica"),
+    68: ("BO", "BOL", "Bolívia"),
+    76: ("BR", "BRA", "Brasil"),
+    100: ("BG", "BGR", "Bulgária"),
+    112: ("BY", "BLR", "Belarus"),
+    124: ("CA", "CAN", "Canadá"),
+    152: ("CL", "CHL", "Chile"),
+    156: ("CN", "CHN", "China"),
+    170: ("CO", "COL", "Colômbia"),
+    203: ("CZ", "CZE", "República Tcheca"),
+    208: ("DK", "DNK", "Dinamarca"),
+    218: ("EC", "ECU", "Equador"),
+    233: ("EE", "EST", "Estônia"),
+    246: ("FI", "FIN", "Finlândia"),
+    250: ("FR", "FRA", "França"),
+    251: ("FR", "FRA", "França"),
+    276: ("DE", "DEU", "Alemanha"),
+    300: ("GR", "GRC", "Grécia"),
+    344: ("HK", "HKG", "Hong Kong"),
+    348: ("HU", "HUN", "Hungria"),
+    356: ("IN", "IND", "Índia"),
+    360: ("ID", "IDN", "Indonésia"),
+    364: ("IR", "IRN", "Irã"),
+    368: ("IQ", "IRQ", "Iraque"),
+    372: ("IE", "IRL", "Irlanda"),
+    376: ("IL", "ISR", "Israel"),
+    380: ("IT", "ITA", "Itália"),
+    381: ("IT", "ITA", "Itália"),
+    392: ("JP", "JPN", "Japão"),
+    398: ("KZ", "KAZ", "Cazaquistão"),
+    400: ("JO", "JOR", "Jordânia"),
+    410: ("KR", "KOR", "Coreia do Sul"),
+    414: ("KW", "KWT", "Kuwait"),
+    428: ("LV", "LVA", "Letônia"),
+    434: ("LY", "LBY", "Líbia"),
+    440: ("LT", "LTU", "Lituânia"),
+    458: ("MY", "MYS", "Malásia"),
+    484: ("MX", "MEX", "México"),
+    504: ("MA", "MAR", "Marrocos"),
+    512: ("OM", "OMN", "Omã"),
+    528: ("NL", "NLD", "Países Baixos"),
+    554: ("NZ", "NZL", "Nova Zelândia"),
+    566: ("NG", "NGA", "Nigéria"),
+    578: ("NO", "NOR", "Noruega"),
+    579: ("NO", "NOR", "Noruega"),
+    586: ("PK", "PAK", "Paquistão"),
+    600: ("PY", "PRY", "Paraguai"),
+    604: ("PE", "PER", "Peru"),
+    608: ("PH", "PHL", "Filipinas"),
+    616: ("PL", "POL", "Polônia"),
+    620: ("PT", "PRT", "Portugal"),
+    634: ("QA", "QAT", "Catar"),
+    642: ("RO", "ROU", "Romênia"),
+    643: ("RU", "RUS", "Rússia"),
+    682: ("SA", "SAU", "Arábia Saudita"),
+    686: ("SN", "SEN", "Senegal"),
+    699: ("IN", "IND", "Índia"),
+    702: ("SG", "SGP", "Singapura"),
+    704: ("VN", "VNM", "Vietnã"),
+    710: ("ZA", "ZAF", "África do Sul"),
+    724: ("ES", "ESP", "Espanha"),
+    752: ("SE", "SWE", "Suécia"),
+    756: ("CH", "CHE", "Suíça"),
+    757: ("CH", "CHE", "Suíça"),
+    764: ("TH", "THA", "Tailândia"),
+    768: ("TG", "TGO", "Togo"),
+    780: ("TT", "TTO", "Trinidad e Tobago"),
+    784: ("AE", "ARE", "Emirados Árabes Unidos"),
+    788: ("TN", "TUN", "Tunísia"),
+    792: ("TR", "TUR", "Turquia"),
+    795: ("TM", "TKM", "Turcomenistão"),
+    804: ("UA", "UKR", "Ucrânia"),
+    818: ("EG", "EGY", "Egito"),
+    826: ("GB", "GBR", "Reino Unido"),
+    840: ("US", "USA", "Estados Unidos"),
+    842: ("US", "USA", "Estados Unidos"),
+    858: ("UY", "URY", "Uruguai"),
+    860: ("UZ", "UZB", "Uzbequistão"),
+    862: ("VE", "VEN", "Venezuela"),
+}
+
 
 class UNComtradeCollector(BaseCollector):
     """Ingestion collector for UN Comtrade global trade records with dynamic Top Traders discovery."""
@@ -51,14 +143,16 @@ class UNComtradeCollector(BaseCollector):
             http_client=http_client or ResilientHttpClient(min_interval_seconds=1.5),
             source_id=COMTRADE_SOURCE_ID,
         )
-        self.api_key = api_key or os.environ.get("COMTRADE_API_KEY")
-        if not self.api_key:
+        resolved_key = api_key or os.environ.get("COMTRADE_API_KEY")
+        if not resolved_key:
             raise ValueError("COMTRADE_API_KEY must be provided or configured in .env")
+        self.api_key: str = resolved_key
 
-        self._countries_by_numeric: dict[int, int] = {}
+        self._countries_by_numeric: dict[int, int | None] = {}
         self._countries_by_iso2: dict[str, int] = {}
         self._partner_areas_ref: dict[int, dict[str, Any]] | None = None
         self.hs_fertilizer_map: dict[str, int] = {}
+        self.requests_made: int = 0
 
         self._load_numeric_codes()
         self._load_fertilizer_classifications()
@@ -113,7 +207,7 @@ class UNComtradeCollector(BaseCollector):
                 data = resp.json().get("results", [])
                 for item in data:
                     pid = item.get("id") or item.get("PartnerCode")
-                    if pid is not None and not item.get("isGroup", False):
+                    if pid is not None and str(pid).isdigit() and not item.get("isGroup", False):
                         ref_map[int(pid)] = item
                 logger.info("Loaded %d reference countries from UN Comtrade partnerAreas.", len(ref_map))
         except Exception as exc:
@@ -123,24 +217,37 @@ class UNComtradeCollector(BaseCollector):
         return ref_map
 
     def _ensure_country_exists(self, numeric_code: int) -> int | None:
-        """Verifica se o país existe no banco ou insere automaticamente a partir do código M49."""
+        """Verifica se o país existe no banco ou insere com códigos ISO2/ISO3 reais (nunca colidentes)."""
         if numeric_code in self._countries_by_numeric:
             return self._countries_by_numeric[numeric_code]
 
-        ref_areas = self._load_partner_areas_reference()
-        ref = ref_areas.get(numeric_code, {})
+        iso2: str | None = None
+        iso3: str | None = None
+        name: str | None = None
 
-        iso2 = str(ref.get("PartnerCodeIsoAlpha2") or f"X{numeric_code % 90 + 10}").upper()[:2]
-        iso3 = str(ref.get("PartnerCodeIsoAlpha3") or f"X{numeric_code:03d}").upper()[:3]
-        name = str(ref.get("PartnerDesc") or ref.get("text") or f"Country {numeric_code}").strip()
+        if numeric_code in M49_ISO_FALLBACK:
+            iso2, iso3, name = M49_ISO_FALLBACK[numeric_code]
+        else:
+            ref_areas = self._load_partner_areas_reference()
+            ref = ref_areas.get(numeric_code, {})
+            raw_iso2 = str(ref.get("PartnerCodeIsoAlpha2") or ref.get("iso2") or "").strip().upper()
+            raw_iso3 = str(ref.get("PartnerCodeIsoAlpha3") or ref.get("iso3") or "").strip().upper()
+            if len(raw_iso2) == 2 and raw_iso2.isalpha() and len(raw_iso3) == 3 and raw_iso3.isalpha():
+                iso2 = raw_iso2
+                iso3 = raw_iso3
+                name = str(ref.get("PartnerDesc") or ref.get("text") or f"Country {numeric_code}").strip()
 
-        # 1. Se já conhecemos pelo código ISO2 (ex: US=840 no banco, mas UN reportou 842)
+        # Áreas especiais da ONU sem ISO2/ISO3 válidos (ex.: 899 "Areas, nes") são ignoradas com segurança
+        if not iso2 or not iso3:
+            logger.debug("UN Comtrade M49=%d sem código ISO2/ISO3 válido; ignorando área especial.", numeric_code)
+            self._countries_by_numeric[numeric_code] = None
+            return None
+
         if iso2 in self._countries_by_iso2:
             cid = self._countries_by_iso2[iso2]
             self._countries_by_numeric[numeric_code] = cid
             return cid
 
-        # 2. Tentar inserir país se não existir
         try:
             res = (
                 self.supabase.table("countries")
@@ -148,7 +255,7 @@ class UNComtradeCollector(BaseCollector):
                     "numeric_code": int(numeric_code),
                     "iso2": iso2,
                     "iso3": iso3,
-                    "name": name,
+                    "name": name or f"Country {numeric_code}",
                     "region_id": 1,
                 })
                 .execute()
@@ -178,9 +285,63 @@ class UNComtradeCollector(BaseCollector):
             except Exception as search_exc:
                 logger.debug("Fallback query failed for country M49=%d: %s", numeric_code, search_exc)
 
-        # Cacheia None caso não tenha sido possível resolver para não re-tentar a cada linha
         self._countries_by_numeric[numeric_code] = None
         return None
+
+    @staticmethod
+    def _is_total_trade_item(item: dict[str, Any]) -> bool:
+        """Retorna True apenas para linhas consolidadas (sem desagregação de modal/aduana/2º parceiro)."""
+        p2 = item.get("partner2Code")
+        if p2 is not None and str(p2).strip() not in ("", "0"):
+            return False
+        mot = item.get("motCode")
+        if mot is not None and str(mot).strip() not in ("", "0"):
+            return False
+        customs = item.get("customsCode")
+        if customs is not None and str(customs).strip().upper() not in ("", "C00"):
+            return False
+        return True
+
+    @staticmethod
+    def _aggregate_trade_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Agrega linhas pela chave natural 4NF somando volumes e valores (evita sobrescrita silenciosa)."""
+        unique_rows: dict[tuple, dict[str, Any]] = {}
+        for r in rows:
+            key = (
+                r["fertilizer_id"],
+                r["flow_type"],
+                r["exporter_country_id"],
+                r["importer_country_id"],
+                r["period_start_date"],
+                r["period_type"],
+                r["source_id"],
+            )
+            if key not in unique_rows:
+                unique_rows[key] = dict(r)
+            else:
+                acc = unique_rows[key]
+                acc["original_quantity"] = float(acc.get("original_quantity") or 0.0) + float(r.get("original_quantity") or 0.0)
+                acc["standard_quantity_mt"] = round(
+                    float(acc.get("standard_quantity_mt") or 0.0) + float(r.get("standard_quantity_mt") or 0.0), 4
+                )
+                acc["original_value"] = float(acc.get("original_value") or 0.0) + float(r.get("original_value") or 0.0)
+                acc["standard_value_usd"] = round(
+                    float(acc.get("standard_value_usd") or 0.0) + float(r.get("standard_value_usd") or 0.0), 4
+                )
+        return list(unique_rows.values())
+
+    def _fetch_comtrade(self, params: dict[str, str], headers: dict[str, str]) -> tuple[str, list[dict[str, Any]]]:
+        """Executa chamada à API UN Comtrade contabilizando no orçamento de requisições."""
+        endpoint = COMTRADE_DATA_URL
+        self.requests_made += 1
+        response = self.http.get(endpoint, headers=headers, params=params)
+        if response.status_code != 200:
+            logger.warning("Data endpoint failed with %d, falling back to preview", response.status_code)
+            endpoint = COMTRADE_PREVIEW_URL
+            self.requests_made += 1
+            response = self.http.get(endpoint, headers=headers, params=params)
+        data = response.json()
+        return endpoint, data.get("data", [])
 
     def discover_top_traders(
         self,
@@ -188,32 +349,25 @@ class UNComtradeCollector(BaseCollector):
         period: int = 2023,
         top_n: int = 10,
     ) -> dict[str, list[dict[str, Any]]]:
-        """Descobre os Top N países exportadores e Top N importadores para um código HS na ONU.
-
-        Consulta o parceiro global (partnerCode=0) para ranquear por volume métrico (netWgt).
-        """
+        """Descobre os Top N países exportadores e Top N importadores para um código HS na ONU."""
         headers = {"Ocp-Apim-Subscription-Key": self.api_key}
         params = {
             "period": str(period),
             "cmdCode": str(cmd_code),
             "partnerCode": "0",
+            "partner2Code": "0",
+            "motCode": "0",
+            "customsCode": "C00",
         }
 
-        # Tenta endpoint de dados primeiro; se falhar, tenta preview
-        endpoint = COMTRADE_DATA_URL
-        response = self.http.get(endpoint, headers=headers, params=params)
-        if response.status_code != 200:
-            logger.warning("Data endpoint failed with %d, falling back to preview", response.status_code)
-            endpoint = COMTRADE_PREVIEW_URL
-            response = self.http.get(endpoint, headers=headers, params=params)
-
-        data = response.json()
-        items = data.get("data", [])
+        _, items = self._fetch_comtrade(params=params, headers=headers)
 
         imports: dict[int, dict[str, Any]] = {}
         exports: dict[int, dict[str, Any]] = {}
 
         for item in items:
+            if not self._is_total_trade_item(item):
+                continue
             rep = item.get("reporterCode")
             if not rep or int(rep) == 0:
                 continue
@@ -252,13 +406,26 @@ class UNComtradeCollector(BaseCollector):
         period: int = 2023,
         top_n: int = 10,
         cmd_codes: list[str] | None = None,
+        max_requests: int | None = None,
     ) -> dict[str, Any]:
-        """Executa a descoberta automática de Top traders e coleta de fluxos bilaterais para todos os fertilizantes."""
+        """Executa a descoberta automática de Top traders e coleta de fluxos bilaterais respeitando o orçamento."""
         commodities = cmd_codes or list(self.hs_fertilizer_map.keys())
+        start_req_count = self.requests_made
+
+        def _budget_remaining() -> bool:
+            if max_requests is None:
+                return True
+            return (self.requests_made - start_req_count) < max_requests
 
         run_id = self.start_collection_run(
             trigger_type="AUTOMATIC",
-            metadata={"mode": "auto_top_traders", "period": period, "top_n": top_n, "commodities": commodities},
+            metadata={
+                "mode": "auto_top_traders",
+                "period": period,
+                "top_n": top_n,
+                "commodities": commodities,
+                "max_requests": max_requests,
+            },
         )
 
         headers = {"Ocp-Apim-Subscription-Key": self.api_key}
@@ -266,144 +433,150 @@ class UNComtradeCollector(BaseCollector):
         total_inserted = 0
 
         try:
+            # Agrupa códigos HS por fertilizante para somar corretamente produtos com múltiplos HS6 (ex: MAP, Rocha)
+            cmds_by_fert: dict[int, list[str]] = {}
             for cmd in commodities:
-                fert_id = self.hs_fertilizer_map.get(cmd)
-                if not fert_id:
-                    continue
+                fid = self.hs_fertilizer_map.get(cmd)
+                if fid:
+                    cmds_by_fert.setdefault(fid, []).append(cmd)
 
-                logger.info("=== Processando descoberta de Top %d para Fertilizante ID=%d (HS %s) ===", top_n, fert_id, cmd)
-                top_traders = self.discover_top_traders(cmd_code=cmd, period=period, top_n=top_n)
+            for fert_id, fert_cmds in cmds_by_fert.items():
+                if not _budget_remaining():
+                    logger.info("Orçamento de requisições UN Comtrade atingido (%s). Encerrando lote.", max_requests)
+                    break
 
-                # Compilar conjunto de códigos de países estratégicos (Top Exportadores + Top Importadores + Brasil)
-                target_reporters = {76}  # Brasil sempre monitorado
-                for imp in top_traders["importers"]:
-                    target_reporters.add(imp["reporterCode"])
-                for exp in top_traders["exporters"]:
-                    target_reporters.add(exp["reporterCode"])
+                fert_rows: list[dict[str, Any]] = []
 
-                logger.info(
-                    "Fertilizante ID=%d: Coletando fluxos bilaterais entre %d países chave",
-                    fert_id,
-                    len(target_reporters),
-                )
+                for cmd in fert_cmds:
+                    if not _budget_remaining():
+                        break
 
-                # Coletar fluxos para os países do grupo
-                for rep_code in sorted(target_reporters):
-                    rep_country_id = self._ensure_country_exists(rep_code)
-                    if not rep_country_id:
-                        logger.warning("Could not resolve reporter code %d, skipping", rep_code)
-                        continue
+                    logger.info("=== Processando descoberta de Top %d para Fertilizante ID=%d (HS %s) ===", top_n, fert_id, cmd)
+                    top_traders = self.discover_top_traders(cmd_code=cmd, period=period, top_n=top_n)
 
-                    params = {
-                        "period": str(period),
-                        "reporterCode": str(rep_code),
-                        "cmdCode": cmd,
-                    }
+                    target_reporters = {76}  # Brasil sempre monitorado
+                    for imp in top_traders["importers"]:
+                        target_reporters.add(imp["reporterCode"])
+                    for exp in top_traders["exporters"]:
+                        target_reporters.add(exp["reporterCode"])
 
-                    endpoint = COMTRADE_DATA_URL
-                    response = self.http.get(endpoint, headers=headers, params=params)
-                    if response.status_code != 200:
-                        endpoint = COMTRADE_PREVIEW_URL
-                        response = self.http.get(endpoint, headers=headers, params=params)
+                    logger.info(
+                        "Fertilizante ID=%d: Coletando fluxos bilaterais entre %d países chave",
+                        fert_id,
+                        len(target_reporters),
+                    )
 
-                    data = response.json()
-                    items = data.get("data", [])
-                    total_fetched += len(items)
+                    for rep_code in sorted(target_reporters):
+                        if not _budget_remaining():
+                            logger.info("Orçamento de requisições UN Comtrade atingido (%s) durante coleta.", max_requests)
+                            break
 
-                    if not items:
-                        continue
-
-                    compact_items: list[dict[str, Any]] = []
-                    rows_to_insert = []
-                    for item in items:
-                        partner_num = item.get("partnerCode")
-                        if not partner_num or int(partner_num) in (0, rep_code):
+                        rep_country_id = self._ensure_country_exists(rep_code)
+                        if not rep_country_id:
+                            logger.warning("Could not resolve reporter code %d, skipping", rep_code)
                             continue
 
-                        partner_country_id = self._ensure_country_exists(int(partner_num))
-                        if not partner_country_id:
-                            continue
-
-                        flow_code = str(item.get("flowCode", "")).upper()
-                        if flow_code == "M":
-                            flow_type = "IMPORT"
-                            exporter_id = partner_country_id
-                            importer_id = rep_country_id
-                        elif flow_code == "X":
-                            flow_type = "EXPORT"
-                            exporter_id = rep_country_id
-                            importer_id = partner_country_id
-                        else:
-                            continue
-
-                        if exporter_id == importer_id:
-                            continue
-
-                        val_usd = float(item.get("primaryValue") or 0.0)
-                        net_wgt_kg = float(item.get("netWgt") or 0.0)
-                        mt_val = round(net_wgt_kg / 1000.0, 4)
-
-                        compact_items.append({
-                            "period": item.get("period"),
-                            "reporterCode": rep_code,
-                            "partnerCode": int(partner_num),
+                        params = {
+                            "period": str(period),
+                            "reporterCode": str(rep_code),
                             "cmdCode": cmd,
-                            "flowCode": flow_code,
-                            "netWgt": net_wgt_kg,
-                            "primaryValue": val_usd,
-                        })
-                        rows_to_insert.append({
-                            "fertilizer_id": fert_id,
-                            "flow_type": flow_type,
-                            "exporter_country_id": exporter_id,
-                            "importer_country_id": importer_id,
-                            "period_start_date": f"{period}-01-01",
-                            "period_end_date": f"{period}-12-31",
-                            "period_type": "YEAR",
-                            "original_quantity": net_wgt_kg,
-                            "original_unit_code": "KG",
-                            "standard_quantity_mt": mt_val,
-                            "original_value": val_usd,
-                            "currency_code": "USD",
-                            "standard_value_usd": val_usd,
-                            "incoterm": "FOB" if flow_type == "EXPORT" else "CIF",
-                            "source_id": self.source_id,
-                        })
+                            "partner2Code": "0",
+                            "motCode": "0",
+                            "customsCode": "C00",
+                        }
 
-                    if rows_to_insert:
-                        raw_id = self.store_raw_payload(
-                            endpoint_url=f"{endpoint}?period={period}&reporterCode={rep_code}&cmdCode={cmd}",
-                            payload_data={"data": compact_items, "count": len(compact_items)},
-                            collection_run_id=run_id,
-                            reference_date=f"{period}-12-31",
-                        )
-                        for r in rows_to_insert:
-                            r["raw_data_id"] = raw_id
-                        unique_rows = {}
-                        for r in rows_to_insert:
-                            key = (
-                                r["fertilizer_id"],
-                                r["flow_type"],
-                                r["exporter_country_id"],
-                                r["importer_country_id"],
-                                r["period_start_date"],
-                                r["period_type"],
-                                r["source_id"],
+                        endpoint, items = self._fetch_comtrade(params=params, headers=headers)
+                        total_fetched += len(items)
+
+                        if not items:
+                            continue
+
+                        compact_items: list[dict[str, Any]] = []
+                        rep_rows: list[dict[str, Any]] = []
+                        for item in items:
+                            if not self._is_total_trade_item(item):
+                                continue
+                            partner_num = item.get("partnerCode")
+                            if not partner_num or int(partner_num) in (0, rep_code):
+                                continue
+
+                            partner_country_id = self._ensure_country_exists(int(partner_num))
+                            if not partner_country_id:
+                                continue
+
+                            flow_code = str(item.get("flowCode", "")).upper()
+                            if flow_code == "M":
+                                flow_type = "IMPORT"
+                                exporter_id = partner_country_id
+                                importer_id = rep_country_id
+                            elif flow_code == "X":
+                                flow_type = "EXPORT"
+                                exporter_id = rep_country_id
+                                importer_id = partner_country_id
+                            else:
+                                continue
+
+                            if exporter_id == importer_id:
+                                continue
+
+                            val_usd = float(item.get("primaryValue") or 0.0)
+                            net_wgt_kg = float(item.get("netWgt") or 0.0)
+                            mt_val = round(net_wgt_kg / 1000.0, 4)
+
+                            compact_items.append({
+                                "period": item.get("period"),
+                                "reporterCode": rep_code,
+                                "partnerCode": int(partner_num),
+                                "cmdCode": cmd,
+                                "flowCode": flow_code,
+                                "netWgt": net_wgt_kg,
+                                "primaryValue": val_usd,
+                            })
+                            rep_rows.append({
+                                "fertilizer_id": fert_id,
+                                "flow_type": flow_type,
+                                "exporter_country_id": exporter_id,
+                                "importer_country_id": importer_id,
+                                "period_start_date": f"{period}-01-01",
+                                "period_end_date": f"{period}-12-31",
+                                "period_type": "YEAR",
+                                "original_quantity": net_wgt_kg,
+                                "original_unit_code": "KG",
+                                "standard_quantity_mt": mt_val,
+                                "original_value": val_usd,
+                                "currency_code": "USD",
+                                "standard_value_usd": val_usd,
+                                "incoterm": "FOB" if flow_type == "EXPORT" else "CIF",
+                                "source_id": self.source_id,
+                            })
+
+                        if rep_rows:
+                            raw_id = self.store_raw_payload(
+                                endpoint_url=f"{endpoint}?period={period}&reporterCode={rep_code}&cmdCode={cmd}",
+                                payload_data={"data": compact_items, "count": len(compact_items)},
+                                collection_run_id=run_id,
+                                reference_date=f"{period}-12-31",
                             )
-                            unique_rows[key] = r
+                            for r in rep_rows:
+                                r["raw_data_id"] = raw_id
+                            fert_rows.extend(rep_rows)
 
-                        deduped_list = list(unique_rows.values())
+                if fert_rows:
+                    deduped_list = self._aggregate_trade_rows(fert_rows)
+                    chunk_size = 200
+                    for i in range(0, len(deduped_list), chunk_size):
+                        batch = deduped_list[i : i + chunk_size]
                         res = (
                             self.supabase.table("trade_records")
                             .upsert(
-                                deduped_list,
+                                batch,
                                 on_conflict="fertilizer_id, flow_type, exporter_country_id, importer_country_id, period_start_date, period_type, source_id",
                             )
                             .execute()
                         )
-                        inserted_count = len(res.data) if res.data else len(deduped_list)
-                        total_inserted += inserted_count
+                        total_inserted += len(res.data) if res.data else len(batch)
 
+            reqs_used = self.requests_made - start_req_count
             self.finish_collection_run(
                 run_id=run_id,
                 records_fetched=total_fetched,
@@ -415,6 +588,7 @@ class UNComtradeCollector(BaseCollector):
                 "run_id": run_id,
                 "records_fetched": total_fetched,
                 "records_inserted": total_inserted,
+                "requests_made": reqs_used,
             }
 
         except Exception as exc:
@@ -433,11 +607,18 @@ class UNComtradeCollector(BaseCollector):
         period: int = 2023,
         reporter_codes: list[int] | None = None,
         cmd_codes: list[str] | None = None,
+        max_requests: int | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Execute UN Comtrade collection for fertilizers with explicit reporter codes."""
         reporters = reporter_codes or [76]  # Brazil
         commodities = cmd_codes or list(self.hs_fertilizer_map.keys())
+        start_req_count = self.requests_made
+
+        def _budget_remaining() -> bool:
+            if max_requests is None:
+                return True
+            return (self.requests_made - start_req_count) < max_requests
 
         run_id = self.start_collection_run(
             trigger_type="MANUAL",
@@ -449,13 +630,19 @@ class UNComtradeCollector(BaseCollector):
         total_inserted = 0
 
         try:
+            all_rows: list[dict[str, Any]] = []
+
             for rep_code in reporters:
+                if not _budget_remaining():
+                    break
                 rep_country_id = self._ensure_country_exists(rep_code)
                 if not rep_country_id:
                     logger.warning("Reporter code %d could not be resolved. Skipping.", rep_code)
                     continue
 
                 for cmd in commodities:
+                    if not _budget_remaining():
+                        break
                     fert_id = self.hs_fertilizer_map.get(cmd)
                     if not fert_id:
                         continue
@@ -465,24 +652,22 @@ class UNComtradeCollector(BaseCollector):
                         "period": str(period),
                         "reporterCode": str(rep_code),
                         "cmdCode": cmd,
+                        "partner2Code": "0",
+                        "motCode": "0",
+                        "customsCode": "C00",
                     }
 
-                    endpoint = COMTRADE_DATA_URL
-                    response = self.http.get(endpoint, headers=headers, params=params)
-                    if response.status_code != 200:
-                        endpoint = COMTRADE_PREVIEW_URL
-                        response = self.http.get(endpoint, headers=headers, params=params)
-
-                    data = response.json()
-                    items = data.get("data", [])
+                    endpoint, items = self._fetch_comtrade(params=params, headers=headers)
                     total_fetched += len(items)
 
                     if not items:
                         continue
 
                     compact_items: list[dict[str, Any]] = []
-                    rows_to_insert = []
+                    rows_to_insert: list[dict[str, Any]] = []
                     for item in items:
+                        if not self._is_total_trade_item(item):
+                            continue
                         partner_num = item.get("partnerCode")
                         if not partner_num or int(partner_num) in (0, rep_code):
                             continue
@@ -546,32 +731,24 @@ class UNComtradeCollector(BaseCollector):
                         )
                         for r in rows_to_insert:
                             r["raw_data_id"] = raw_id
-                        unique_rows = {}
-                        for r in rows_to_insert:
-                            key = (
-                                r["fertilizer_id"],
-                                r["flow_type"],
-                                r["exporter_country_id"],
-                                r["importer_country_id"],
-                                r["period_start_date"],
-                                r["period_type"],
-                                r["source_id"],
-                            )
-                            unique_rows[key] = r
+                        all_rows.extend(rows_to_insert)
 
-                        deduped_list = list(unique_rows.values())
-                        res = (
-                            self.supabase.table("trade_records")
-                            .upsert(
-                                deduped_list,
-                                on_conflict="fertilizer_id, flow_type, exporter_country_id, importer_country_id, period_start_date, period_type, source_id",
-                            )
-                            .execute()
+            if all_rows:
+                deduped_list = self._aggregate_trade_rows(all_rows)
+                chunk_size = 200
+                for i in range(0, len(deduped_list), chunk_size):
+                    batch = deduped_list[i : i + chunk_size]
+                    res = (
+                        self.supabase.table("trade_records")
+                        .upsert(
+                            batch,
+                            on_conflict="fertilizer_id, flow_type, exporter_country_id, importer_country_id, period_start_date, period_type, source_id",
                         )
-                        inserted_count = len(res.data) if res.data else len(deduped_list)
-                        total_inserted += inserted_count
-                        logger.info("Inserted %d bilateral records for HS %s", inserted_count, cmd)
+                        .execute()
+                    )
+                    total_inserted += len(res.data) if res.data else len(batch)
 
+            reqs_used = self.requests_made - start_req_count
             self.finish_collection_run(
                 run_id=run_id,
                 records_fetched=total_fetched,
@@ -583,6 +760,7 @@ class UNComtradeCollector(BaseCollector):
                 "run_id": run_id,
                 "records_fetched": total_fetched,
                 "records_inserted": total_inserted,
+                "requests_made": reqs_used,
             }
 
         except Exception as exc:

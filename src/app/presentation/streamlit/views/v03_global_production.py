@@ -26,7 +26,7 @@ def render_view() -> None:
     df_prod = FertiDataService.get_global_production_rankings()
 
     if df_prod.empty:
-        st.warning("Dados de produção global não disponíveis no momento.")
+        st.info("Dados insuficientes: ainda não há registros reais de produção global disponíveis no banco de dados.")
         return
 
     # Filtros na barra superior
@@ -36,8 +36,11 @@ def render_view() -> None:
         selected_fert = st.selectbox("Selecione o Fertilizante:", fert_options, index=0)
 
     with col_year:
-        years = sorted(df_prod["production_year"].dropna().unique().tolist(), reverse=True)
-        selected_year = st.selectbox("Ano de Referência:", years, index=0) if years else 2023
+        years = sorted(df_prod["production_year"].dropna().unique().astype(int).tolist(), reverse=True)
+        if not years:
+            st.info("Dados insuficientes: nenhum ano de produção disponível.")
+            return
+        selected_year = st.selectbox("Ano de Referência:", years, index=0)
 
     # Aplicação de filtros
     filtered = df_prod[df_prod["production_year"] == selected_year]
@@ -103,14 +106,22 @@ def render_view() -> None:
 
     with c_myear:
         map_years = FertiDataService.get_years_for_flow_type(map_flow_type, selected_fert)
-        map_year_sel = st.selectbox(
-            "Ano do Mapa:",
-            map_years,
-            index=0,
-            key="v03_map_year_selector",
+        map_year_sel = (
+            st.selectbox(
+                "Ano do Mapa:",
+                map_years,
+                index=0,
+                key="v03_map_year_selector",
+            )
+            if map_years
+            else None
         )
 
-    df_map_data = FertiDataService.get_global_map_data(selected_fert, map_year_sel, map_flow_type)
+    df_map_data = (
+        FertiDataService.get_global_map_data(selected_fert, map_year_sel, map_flow_type)
+        if map_year_sel is not None
+        else pd.DataFrame()
+    )
 
     if not df_map_data.empty and "country_iso3" in df_map_data.columns:
         color_scales = {

@@ -32,7 +32,7 @@ def render_view() -> None:
     df_trade = FertiDataService.get_bilateral_trade_flows()
 
     if df_trade.empty:
-        st.warning("Dados de comércio internacional indisponíveis.")
+        st.info("Dados insuficientes: ainda não há registros reais de comércio internacional disponíveis no banco de dados.")
         return
 
     # Controles de filtro
@@ -48,8 +48,11 @@ def render_view() -> None:
         selected_fert = st.selectbox("Fertilizante:", fert_options)
 
     with c_year:
-        years = sorted(df_trade["trade_year"].dropna().unique().tolist(), reverse=True)
-        selected_year = st.selectbox("Ano:", years, index=0) if years else 2023
+        years = sorted(df_trade["trade_year"].dropna().unique().astype(int).tolist(), reverse=True)
+        if not years:
+            st.info("Dados insuficientes: nenhum ano comercial disponível.")
+            return
+        selected_year = st.selectbox("Ano:", years, index=0)
 
     # Filtragem
     filtered = df_trade[df_trade["trade_year"] == selected_year].copy()

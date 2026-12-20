@@ -37,11 +37,12 @@ class TestE2EFertilizerCatalog:
         headers = page.get_headers()
         assert len(headers) >= 2, f"Página '{fertilizer_route}' deve conter múltiplos cabeçalhos de seção"
 
-        # 3. Presença de gráficos Plotly (produção, comércio, preços)
+        # 3. Ausência de erros e presença de conteúdo analítico real ou aviso explícito de dados insuficientes
         charts_count = page.count_plotly_charts()
-        assert charts_count >= 1, f"Página '{fertilizer_route}' deve renderizar ao menos 1 gráfico Plotly interativo"
-
-        # 4. Presença de métricas técnicas ou abas informativas
         metrics_count = page.count_metrics()
-        # Alguns produtos exibem métricas NPK diretamente no cabeçalho
-        assert charts_count >= 1 or metrics_count >= 1, f"Página '{fertilizer_route}' deve conter dados visuais (gráficos ou métricas)"
+        body_text = driver.page_source.lower()
+        assert (
+            charts_count >= 1
+            or metrics_count >= 1
+            or "dados insuficientes" in body_text
+        ), f"Página '{fertilizer_route}' deve exibir dados reais ou mensagem explícita de dados insuficientes"

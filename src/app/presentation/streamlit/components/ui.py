@@ -81,8 +81,8 @@ def render_kpi_card(
 
 
 def render_source_badge(source_name: str, frequency: str = "Mensal") -> None:
-    """Exibe badge informativa de rastreabilidade da fonte e frequência de atualização."""
-    st.caption(f"ℹ️ **Fonte:** {source_name} • **Frequência:** {frequency} • **Status:** Oficial / Homologado")
+    """Exibe linha discreta de rastreabilidade da fonte sem emojis."""
+    st.caption(f"Fonte: {source_name} • Frequência: {frequency}")
 
 
 @st.dialog("Ficha Técnica do Fertilizante", width="large")
@@ -158,28 +158,8 @@ def show_fertilizer_details_modal(fert: dict[str, Any]) -> None:
 
 
 def render_units_legend() -> None:
-    """Renderiza legenda explicativa das unidades de medida físicas, agronômicas e termos aduaneiros utilizados."""
-    with st.expander("ℹ️ Legenda de Unidades de Medida e Termos Aduaneiros Utilizados", expanded=False):
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown("""
-            **Unidades Físicas, Agronômicas e Financeiras:**
-            - **MT ou t:** Toneladas Métricas ($1.000\\text{ kg}$ ou $1\\text{ milhão de gramas}$).
-            - **k MT:** Milhares de Toneladas Métricas ($1.000\\text{ MT} = 1.000.000\\text{ kg}$).
-            - **M MT (ou Mi t):** Milhões de Toneladas Métricas ($1.000.000\\text{ MT}$).
-            - **kg ou g/ha:** Quilogramas ou Gramas por hectare (usados em micronutrientes e corretivos).
-            - **USD/MT (ou $/t):** Dólares Americanos por Tonelada Métrica de produto físico.
-            - **% p/p (Garantia Nutricional):** Porcentagem em massa do nutriente garantido no fertilizante (ex.: Ureia $46\\%\\text{ N}$).
-            """)
-        with c2:
-            st.markdown("""
-            **Incoterms Comerciais e Classificações Aduaneiras:**
-            - **FOB (Free On Board):** Preço da mercadoria entregue a bordo do navio no porto de origem/embarque (não inclui frete marítimo internacional).
-            - **CFR (Cost and Freight):** Preço da mercadoria com frete marítimo internacional incluso até o porto de desembarque no Brasil.
-            - **NCM (8 dígitos):** Nomenclatura Comum do Mercosul (classificação fiscal oficial brasileira utilizada pela Receita Federal e MDIC).
-            - **HS Code (6 dígitos):** Sistema Harmonizado da Organização Mundial das Alfândegas (utilizado na ONU Comtrade).
-            - **CAS RN:** Chemical Abstracts Service Registry Number (identificador químico global único).
-            """)
+    """Mantida por retrocompatibilidade; glossário completo consolidado no README.md."""
+    pass
 
 
 def render_download_csv_button(
