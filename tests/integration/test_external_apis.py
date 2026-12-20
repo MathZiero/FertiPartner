@@ -3,9 +3,14 @@
 import os
 import pytest
 import httpx
-from dotenv import load_dotenv
 
-load_dotenv()
+pytestmark = [
+    pytest.mark.live,
+    pytest.mark.skipif(
+        os.environ.get("RUN_LIVE_EXTERNAL_TESTS") != "1",
+        reason="Sonda externa ao vivo desabilitada por padrão (defina RUN_LIVE_EXTERNAL_TESTS=1 em homologação).",
+    ),
+]
 
 
 @pytest.mark.integration

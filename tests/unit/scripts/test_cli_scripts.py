@@ -49,7 +49,7 @@ def test_collect_benchmark_prices_dry_run_queries_without_persisting(monkeypatch
     }
 
     with patch("app.infrastructure.collectors.fred_collector.ResilientHttpClient.get", return_value=mock_resp), \
-         patch("app.infrastructure.supabase.client.get_supabase_admin_client"):
+         patch("app.infrastructure.collectors.base.SupabaseClientManager.get_admin_client"):
         script_prices.main()
 
     captured = capsys.readouterr()
@@ -115,7 +115,7 @@ def test_collect_brazil_comex_dry_run_aggregates_volume_and_fob(monkeypatch, cap
     }
 
     with patch("app.infrastructure.collectors.comex_stat_collector.ResilientHttpClient.post", return_value=mock_resp), \
-         patch("app.infrastructure.supabase.client.get_supabase_admin_client"):
+         patch("app.infrastructure.collectors.base.SupabaseClientManager.get_admin_client"):
         script_comex.main()
 
     captured = capsys.readouterr()
@@ -188,7 +188,7 @@ def test_collect_faostat_dry_run_tests_api_availability(monkeypatch, capsys):
 
     with patch("app.infrastructure.faostat.auth.FAOSTATAuthManager.get_token", return_value="fake_token_jwt"), \
          patch("app.infrastructure.collectors.faostat_collector.ResilientHttpClient.get", return_value=mock_resp), \
-         patch("app.infrastructure.supabase.client.get_supabase_admin_client"):
+         patch("app.infrastructure.collectors.base.SupabaseClientManager.get_admin_client"):
         script_faostat.main()
 
     captured = capsys.readouterr()
@@ -359,7 +359,8 @@ def test_collect_brazil_comex_fertilizer_id_filters_ncms(monkeypatch, capsys):
         "data": {"list": [{"metricFOB": 1000000.0, "metricKG": 2500000.0}]}
     }
 
-    with patch("app.infrastructure.collectors.comex_stat_collector.ResilientHttpClient.post", return_value=mock_resp):
+    with patch("app.infrastructure.collectors.comex_stat_collector.ResilientHttpClient.post", return_value=mock_resp), \
+         patch("app.infrastructure.collectors.base.SupabaseClientManager.get_admin_client"):
         script_comex.main()
 
     captured = capsys.readouterr()
@@ -398,7 +399,8 @@ def test_collect_benchmark_prices_fertilizer_id_filter(monkeypatch, capsys):
     mock_resp = MagicMock()
     mock_resp.json.return_value = {"observations": [{"date": "2023-01-01", "value": "450.0"}]}
 
-    with patch("app.infrastructure.collectors.fred_collector.ResilientHttpClient.get", return_value=mock_resp):
+    with patch("app.infrastructure.collectors.fred_collector.ResilientHttpClient.get", return_value=mock_resp), \
+         patch("app.infrastructure.collectors.base.SupabaseClientManager.get_admin_client"):
         script_prices.main()
 
     captured = capsys.readouterr()
@@ -663,5 +665,77 @@ def test_cli_scripts_execute_via_system_python_without_modulenotfound():
     assert proc.returncode == 0
     assert "ModuleNotFoundError" not in proc.stderr
     assert "usage:" in proc.stdout.lower() or "uso:" in proc.stdout.lower()
+
+
+# ==============================================================================
+# 11. TESTES: Pipelines individuais em collect_fertilizer_all_sources.py
+# ==============================================================================
+
+def test_aggregator_individual_pipelines_dry_run_and_live_modes(monkeypatch):
+    """Valida delegação, filtros e tratamento de produtos não mapeados nas 6 funções run_*_pipeline."""
+    import scripts.collect_fertilizer_all_sources as agg
+
+    monkeypatch.setenv("FRED_API_KEY", "test_fred_key")
+
+    # 1. Comex Stat: fertilizante inexistente -> IGNORADO; existente -> dry_run e execução real
+    with patch("app.infrastructure.collectors.comex_stat_collector.ComexStatCollector") as MockComex:
+        inst = MockComex.return_value
+        inst.http.post.return_value.json.return_value = {"data": {"list": [{"a": 1}]}}
+        inst.run.return_value = {"records_inserted": 7}
+
+        assert agg.run_comex_stat_pipeline(fertilizer_id=999, year=2024)["status"] == "IGNORADO"
+        assert agg.run_comex_stat_pipeline(fertilizer_id=1, year=2024, dry_run=True, flow="import")["records"] == 1
+        assert agg.run_comex_stat_pipeline(fertilizer_id=1, year=2024, dry_run=False, flow="both")["records"] == 14
+
+    # 2. FAOSTAT RFB: offline_benchmarks, dry_run e execução real
+    with patch("scripts.collect_faostat_production.run_offline_benchmarks", return_value=10) as mock_off:
+        assert agg.run_faostat_pipeline(fertilizer_id=1, year=2023, offline_benchmarks=True)["records"] == 10
+        mock_off.assert_called_once()
+
+    with patch("app.infrastructure.collectors.faostat_collector.FAOSTATCollector") as MockFAO:
+        inst_fao = MockFAO.return_value
+        inst_fao.auth_manager.get_token.return_value = "tok"
+        inst_fao.http.get.return_value.json.return_value = {"data": [{"Item Code": "4001"}, {"Item Code": "9999"}]}
+        inst_fao.run.return_value = {"records_inserted": 12}
+        assert agg.run_faostat_pipeline(fertilizer_id=1, year=2023, dry_run=True)["records"] == 1
+        assert agg.run_faostat_pipeline(fertilizer_id=1, year=2023, dry_run=False)["records"] == 12
+
+    # 3. FRED: produto sem série -> IGNORADO; Ureia -> dry_run e execução real
+    assert agg.run_fred_pipeline(fertilizer_id=999, year=2024)["status"] == "IGNORADO"
+    assert agg.run_fred_pipeline(fertilizer_id=4, year=2024)["status"] == "IGNORADO"  # KCl sem série FRED ativa
+    with patch("app.infrastructure.collectors.fred_collector.FREDCollector") as MockFRED:
+        inst_fred = MockFRED.return_value
+        inst_fred.http.get.return_value.json.return_value = {"observations": [{"date": "2024-01-01", "value": "200"}]}
+        inst_fred.run.return_value = {"records_inserted": 24}
+        assert agg.run_fred_pipeline(fertilizer_id=1, year=2024, dry_run=True)["records"] >= 1
+        assert agg.run_fred_pipeline(fertilizer_id=1, year=2024, dry_run=False)["records"] == 24
+
+    # 4. UN Comtrade: sem código HS -> IGNORADO; com código HS -> dry_run e execução real
+    with patch("app.infrastructure.collectors.comtrade_collector.UNComtradeCollector") as MockComtrade:
+        inst_ct = MockComtrade.return_value
+        inst_ct.hs_fertilizer_map = {"310210": 1}
+        inst_ct.requests_made = 3
+        inst_ct.discover_top_traders.return_value = {"importers": [{"a": 1}], "exporters": [{"b": 2}]}
+        inst_ct.run_auto_top_flows.return_value = {"records_inserted": 18, "requests_made": 5}
+
+        assert agg.run_comtrade_pipeline(fertilizer_id=99, year=2023)["status"] == "IGNORADO"
+        assert agg.run_comtrade_pipeline(fertilizer_id=1, year=2023, dry_run=True)["records"] == 2
+        assert agg.run_comtrade_pipeline(fertilizer_id=1, year=2023, dry_run=False)["records"] == 18
+
+    # 5. World Bank & FAOSTAT Prices
+    with patch("app.infrastructure.collectors.worldbank_collector.WorldBankCollector") as MockWB:
+        inst_wb = MockWB.return_value
+        inst_wb.http.get.return_value.json.return_value = [{"page": 1}, [{"value": 300.0}]]
+        inst_wb.run.return_value = {"records_inserted": 9}
+        assert agg.run_worldbank_pipeline(year=2022, dry_run=True)["records"] == 1
+        assert agg.run_worldbank_pipeline(year=2020, end_year=2023, dry_run=False)["records"] == 9
+
+    with patch("app.infrastructure.collectors.faostat_prices_collector.FAOSTATInputPricesCollector") as MockPP:
+        inst_pp = MockPP.return_value
+        inst_pp.auth_manager.get_token.return_value = "tok"
+        inst_pp.http.get.return_value.json.return_value = {"data": [{"Item Code": "4001"}]}
+        inst_pp.run.return_value = {"records_inserted": 4}
+        assert agg.run_faostat_prices_pipeline(fertilizer_id=1, year=2022, dry_run=True)["records"] == 1
+        assert agg.run_faostat_prices_pipeline(fertilizer_id=1, year=2022, dry_run=False)["records"] == 4
 
 

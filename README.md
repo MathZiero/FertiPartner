@@ -232,8 +232,8 @@ A ingestão automatizada é executada diariamente às `08:00 UTC` via GitHub Act
 - **Proteção contra Assimetria Temporal:** registros sem produção anual consolidada permanecem como `PENDING_PRODUCTION` (`apparent_consumption_mt = NULL`, `external_dependency_pct = NULL`).
 
 ### Testes Automatizados, CI/CD e Secrets
-- **Suíte TDD:** 478 testes unitários determinísticos (`uv run pytest tests/unit -q`) e checagem estática de tipos (`uv run pyright`).
-- **CI (`.github/workflows/ci.yml`):** executa `uv sync --locked` e `uv run pytest -m "not integration"` a cada push na `main` e Pull Request.
+- **Pirâmide TDD Hermética (80/15/5):** 572 testes automatizados sem dependência de rede externa ou credenciais de produção — 459 unitários (`tests/unit`), 85 de integração multi-camada (`tests/integration`) e 28 jornadas críticas E2E via Streamlit `AppTest` (`tests/e2e`), alcançando ~92% de cobertura na lógica de negócio ativa (`uv run pytest --cov=src`).
+- **CI (`.github/workflows/ci.yml`):** executa `uv sync --locked` seguido das etapas isoladas de testes unitários, integração hermética, jornadas críticas E2E e relatório de cobertura a cada push na `main` e Pull Request.
 - **Secrets no Streamlit Cloud (`Settings > Secrets`):**
   ```toml
   SUPABASE_URL = "https://seu-projeto.supabase.co"

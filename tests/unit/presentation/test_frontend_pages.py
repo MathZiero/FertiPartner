@@ -7,7 +7,7 @@ import pytest
 
 from app.presentation.streamlit.components import ui
 
-PAGES_DIR = Path(__file__).resolve().parents[2] / "src" / "app" / "presentation" / "streamlit" / "pages"
+PAGES_DIR = Path(__file__).resolve().parents[3] / "src" / "app" / "presentation" / "streamlit" / "pages"
 
 PAGE_FILES = [
     "01_visao_geral.py",
@@ -87,7 +87,7 @@ def test_ui_components_exist_and_callable():
 
 def test_root_main_exists_and_compiles():
     """Garante que o ponto de entrada main.py na raiz do projeto existe e compila."""
-    root_main = Path(__file__).resolve().parents[2] / "main.py"
+    root_main = Path(__file__).resolve().parents[3] / "main.py"
     assert root_main.exists(), "Arquivo main.py na raiz não encontrado"
     compiled = py_compile.compile(str(root_main), doraise=True)
     assert compiled is not None
@@ -95,7 +95,7 @@ def test_root_main_exists_and_compiles():
 
 def test_dashboard_compiles_and_contains_updated_categories():
     """Garante que o dashboard.py compila e define as novas categorias agronômicas de navegação."""
-    dashboard_path = Path(__file__).resolve().parents[2] / "src" / "app" / "presentation" / "streamlit" / "dashboard.py"
+    dashboard_path = Path(__file__).resolve().parents[3] / "src" / "app" / "presentation" / "streamlit" / "dashboard.py"
     assert dashboard_path.exists(), "dashboard.py não encontrado"
     compiled = py_compile.compile(str(dashboard_path), doraise=True)
     assert compiled is not None
@@ -165,7 +165,7 @@ def test_catalogo_folder_hierarchy_exists():
 
 def test_ai_view_removes_powered_by_google_badge():
     """Garante que as views de IA não exibem 'Powered by Google...', 'Google Gemini', emojis ou chave mascarada do servidor."""
-    views_dir = Path(__file__).resolve().parents[2] / "src" / "app" / "presentation" / "streamlit" / "views"
+    views_dir = Path(__file__).resolve().parents[3] / "src" / "app" / "presentation" / "streamlit" / "views"
     ai_view = (views_dir / "v11_fertipartner_ai.py").read_text(encoding="utf-8")
     news_view = (views_dir / "v10_market_news.py").read_text(encoding="utf-8")
     fert_view = (views_dir / "v_fertilizer_detail.py").read_text(encoding="utf-8")
@@ -180,7 +180,7 @@ def test_ai_view_removes_powered_by_google_badge():
 
 def test_clean_architecture_dependency_boundaries():
     """Garante que domain/ e application/ nunca importam camada presentation/ e que domain/ não importa infrastructure/."""
-    src_app = Path(__file__).resolve().parents[2] / "src" / "app"
+    src_app = Path(__file__).resolve().parents[3] / "src" / "app"
     for py_file in (src_app / "domain").rglob("*.py"):
         text = py_file.read_text(encoding="utf-8")
         assert "app.presentation" not in text, f"Domain importa presentation em {py_file}"
@@ -195,7 +195,7 @@ def test_clean_architecture_dependency_boundaries():
 
 def test_readme_structure_deploy_link_once_and_no_private_doc_links():
     """Valida que o README tem o link do deploy apenas uma vez no início, dois blocos e sem links internos quebrados."""
-    readme_path = Path(__file__).resolve().parents[2] / "README.md"
+    readme_path = Path(__file__).resolve().parents[3] / "README.md"
     text = readme_path.read_text(encoding="utf-8")
     assert text.count("fertipartner.streamlit.app") <= 2  # markdown link [texto](url) conta 2 se texto=url, 1 se texto descritivo
     assert text.count("https://fertipartner.streamlit.app") == 1

@@ -117,6 +117,15 @@ class GoogleNewsRssClient:
         return articles
 
     @classmethod
+    def _read_rss_bytes(cls, url: str) -> bytes:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 FertiPartner/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return resp.read()
+
+    @classmethod
     def fetch_articles(cls, search_query: str | None = None) -> pd.DataFrame:
         """Consulta feeds RSS em paralelo e retorna DataFrame ordenado por data decrescente."""
         if search_query:
@@ -131,13 +140,8 @@ class GoogleNewsRssClient:
             encoded = urllib.parse.quote(q.strip())
             url = f"{cls.BASE_RSS_URL}?q={encoded}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
             try:
-                req = urllib.request.Request(
-                    url,
-                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 FertiPartner/1.0"},
-                )
-                with urllib.request.urlopen(req, timeout=8) as resp:
-                    xml_data = resp.read()
-                    return cls.parse_xml_feed(xml_data)
+                xml_data = cls._read_rss_bytes(url)
+                return cls.parse_xml_feed(xml_data)
             except Exception as exc:
                 logger.info("Consulta externa do Google News falhou para '%s' (%s).", q, exc)
                 return []
@@ -163,6 +167,6 @@ class GoogleNewsRssClient:
         if not df.empty and "published_at" in df.columns:
             cutoff = datetime.now(timezone.utc) - timedelta(days=180)
             df["_dt_chk"] = pd.to_datetime(df["published_at"], errors="coerce", utc=True)
-            df = df[df["_dt_chk"].isna() | (df["_dt_chk"] >= cutoff)]
+            df = pd.DataFrame(df[df["_dt_chk"].isna() | (df["_dt_chk"] >= cutoff)])
             df = df.sort_values(by="_dt_chk", ascending=False).drop(columns=["_dt_chk"]).reset_index(drop=True)
         return df

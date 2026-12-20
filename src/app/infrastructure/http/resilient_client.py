@@ -21,6 +21,7 @@ class ResilientHttpClient:
         timeout_seconds: float = 20.0,
         verify_ssl: bool = True,
         default_headers: Mapping[str, str] | None = None,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.min_interval_seconds = min_interval_seconds
         self.max_retries = max_retries
@@ -29,6 +30,7 @@ class ResilientHttpClient:
         self.timeout_seconds = timeout_seconds
         self.verify_ssl = verify_ssl
         self.default_headers = dict(default_headers or {})
+        self.transport = transport
         self._last_request_timestamp: float = 0.0
 
     def _enforce_rate_limit(self) -> None:
@@ -64,7 +66,12 @@ class ResilientHttpClient:
             attempt += 1
 
             try:
-                with httpx.Client(timeout=self.timeout_seconds, verify=self.verify_ssl) as client:
+                client_kwargs: dict[str, Any] = {"timeout": self.timeout_seconds}
+                if self.transport is not None:
+                    client_kwargs["transport"] = self.transport
+                else:
+                    client_kwargs["verify"] = self.verify_ssl
+                with httpx.Client(**client_kwargs) as client:
                     response = client.request(
                         method=method,
                         url=url,
