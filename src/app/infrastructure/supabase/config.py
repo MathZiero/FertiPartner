@@ -80,7 +80,7 @@ class SupabaseConfig:
         Supported environment variable aliases:
             - URL: SUPABASE_URL, SUPABASE_PROJECT_URL, NEXT_PUBLIC_SUPABASE_URL
             - Public Key: SUPABASE_KEY, SUPABASE_ANON_KEY, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_API_KEY, SUPABASE_PUBLIC_KEY, sb_publishable_key, SB_PUBLISHABLE_KEY
-            - Service Key: SUPABASE_SERVICE_ROLE_KEY, SUPABASE_SERVICE_KEY, SUPABASE_SECRET_KEY, sb_secret_key, SB_SECRET_KEY
+            - Service Key: NEW_SUPABASE_SERVICE_ROLE_KEY, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_SERVICE_KEY, SUPABASE_SECRET_KEY, sb_secret_key, SB_SECRET_KEY
             - Schema: SUPABASE_SCHEMA (default: 'public')
             - Timeout: SUPABASE_TIMEOUT (default: 30.0)
 
@@ -98,7 +98,7 @@ class SupabaseConfig:
             or os.environ.get("SUPABASE_PROJECT_URL")
             or os.environ.get("NEXT_PUBLIC_SUPABASE_URL")
             or ""
-        ).strip()
+        ).strip().strip("\"'").strip()
 
         # Normalize URL by removing trailing slashes and /rest/v1 if inadvertently present
         url = raw_url.rstrip("/")
@@ -114,16 +114,17 @@ class SupabaseConfig:
             or os.environ.get("sb_publishable_key")
             or os.environ.get("SB_PUBLISHABLE_KEY")
             or ""
-        ).strip()
+        ).strip().strip("\"'").strip()
 
         service_role_key = (
-            os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+            os.environ.get("NEW_SUPABASE_SERVICE_ROLE_KEY")
+            or os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
             or os.environ.get("SUPABASE_SERVICE_KEY")
             or os.environ.get("SUPABASE_SECRET_KEY")
             or os.environ.get("sb_secret_key")
             or os.environ.get("SB_SECRET_KEY")
             or ""
-        ).strip() or None
+        ).strip().strip("\"'").strip() or None
 
         # If key wasn't provided but service_role_key was, allow fallback
         if not key and service_role_key:

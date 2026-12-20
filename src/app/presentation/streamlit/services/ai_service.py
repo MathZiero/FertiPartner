@@ -15,6 +15,7 @@ from app.application.use_cases.ai.tool_registry import ToolRegistry
 from app.domain.ai.credentials import mask_secret, validate_api_key_format
 from app.infrastructure.ai.gemini_client import GeminiClient, ModelCircuitBreaker
 from app.infrastructure.ai.supabase_ai_store import SupabaseAIStore
+from app.presentation.streamlit.secrets_bridge import sync_streamlit_secrets_to_env
 
 
 @st.cache_resource
@@ -55,6 +56,7 @@ class FertiAIService:
     @classmethod
     def get_system_default_key(cls) -> str:
         """Obtém a chave padrão do sistema (st.secrets em produção ou .env/SO local)."""
+        sync_streamlit_secrets_to_env()
         try:
             for alias in ("GEMINI_API", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_KEY"):
                 if alias in st.secrets:

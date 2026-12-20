@@ -26,7 +26,10 @@ for mod_name in list(sys.modules.keys()):
 
 import streamlit as st
 
+from app.presentation.streamlit.secrets_bridge import sync_streamlit_secrets_to_env
 from app.presentation.streamlit.styles import inject_custom_styles
+
+sync_streamlit_secrets_to_env()
 
 st.set_page_config(
     page_title="FertiPartner • Inteligência de Mercado NPK",
