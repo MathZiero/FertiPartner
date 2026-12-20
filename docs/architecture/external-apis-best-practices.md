@@ -1,132 +1,82 @@
 # Diretrizes e Boas Práticas de Requisições das Fontes de Dados
 
-Este documento estabelece as especificações técnicas, cotas, limites de taxa (*rate limits*), estratégias de paginação e padrões de resiliência para os pipelines de ingestão do **FertiPartner**.
+Este documento estabelece as especificações técnicas, cotas, limites de taxa (*rate limits*), estratégias de paginação e padrões de resiliência para os pipelines de ingestão e serviços externos do **FertiPartner**.
 
-O objetivo primordial é **garantir a integridade da coleta sem estourar limites de requisição (HTTP 429/Throttling), prevenir bloqueios de IP e garantir idempotência no banco de dados em 4NF**.
+O objetivo é garantir a integridade da coleta sem estourar limites de requisição (`HTTP 429`), prevenir bloqueios de IP, evitar bloat em `raw_data` e assegurar idempotência no banco em 4NF.
 
 ---
 
 ## 1. Matriz de Limites e Especificações por Fonte
 
-| Fonte de Dados | Autenticação | Rate Limit Oficial / Seguro | Cota Máxima Permitida | Código Throttling | Timeout Recomendado | Estratégia Principal de Coleta |
+| Fonte / Serviço | Autenticação | Rate Limit Seguro | Cota / Restrição Principal | Throttling | Timeout | Estratégia Principal |
 | :--- | :--- | :--- | :--- | :---: | :---: | :--- |
-| **UN Comtrade (ONU)** | `Ocp-Apim-Subscription-Key` (Header) | **1 req / 2,0s** (0,5 req/s) | **500 chamadas / dia** (Free Tier); máx. 100k registros/chamada | HTTP 429 | 30s | Consultas amplas agrupadas por ano e código HS (economiza a cota diária de 500 chamadas). |
-| **FRED (St. Louis Fed)** | `api_key` (Query Param) | **1 req / 1,0s** (limite oficial: 120 req/min) | Sem cota diária explícita | HTTP 429 | 15s | Consulta delta incremental usando `observation_start`. Cobre 9 séries: benchmarks FOB, índices PPI agregados e insumo gás natural Henry Hub. |
-| **Comex Stat (MDIC - Brasil)** | Pública (sem token) | **1 req / 2,5s** | Sem limite de chamadas, mas bloqueia se consultas forem muito volumosas ou rápidas | HTTP 429 / Msg de limite | 30s | Filtragem estrita por NCM (`31021010`, etc.) em blocos anuais/mensais. Pausa de 12s se receber bloqueio temporário. |
-| **FAOSTAT Produção (ONU)** | `Bearer <JWT>` (Cognito, expira em 60m) | **1 req / 2,0s** | Protegido por Cloudflare / API Gateway; queries massivas dão timeout (504/521) | HTTP 429 / 504 / 521 | 35s | Auto-renovação de token via `FAOSTATAuthManager`. Filtragem estrita por `area`, `item` e `year` nos domínios `RFB` e `RFN`. |
-| **FAOSTAT Preços PP (ONU)** | `Bearer <JWT>` (Cognito, expira em 60m) | **1 req / 2,0s** | Protegido por Cloudflare / API Gateway | HTTP 429 / 504 / 521 | 35s | Domínio `PP` (Producer Prices / Prices Paid). Normalização em USD/MT e resolução de benchmarks regionais em `price_records`. |
-| **World Bank Indicators (WDI)** | Pública (sem token) | **1 req / 1,0s** (generoso) | Sem cota diária explícita | HTTP 429 | 20s | REST API v2 pública. Coleta de intensidade agronômica (`AG.CON.FERT.ZS` kg/ha) e percentuais macro por país/ano em `country_indicators`. |
-| **World Bank Commodity** | Pública / REST API | **1 req / 1,5s** | Pública | HTTP 429 | 20s | Atualização periódica mensal (dados do Pink Sheet são consolidados no início de cada mês). |
+| **UN Comtrade (ONU)** | `Ocp-Apim-Subscription-Key` (Header) | **1 req / 2,0s** | **500 chamadas / dia** (Free Tier); até 100k registros/chamada | HTTP 429 | 30s | Consultas agrupadas por ano e código HS; evita chamadas país a país. |
+| **FRED (St. Louis Fed)** | `api_key` (Query Param) | **1 req / 1,0s** (oficial: 120 req/min) | Sem cota diária explícita | HTTP 429 | 15s | Consulta única a partir do menor ano faltante (`observation_start`). Preserva `INDEX_PTS` e `MMBTU`. |
+| **Comex Stat (MDIC - Brasil)** | Pública (sem token) | **1 req / 2,5s** | Bloqueio temporário por rajada/volume | HTTP 429 / msg 10s | 30s | Filtragem estrita por NCM em blocos mensais/anuais; pausa de 12s em throttling. |
+| **FAOSTAT Produção (ONU)** | `Bearer <JWT>` (Cognito, 60 min) | **1 req / 2,0s** | Cloudflare / timeouts em queries amplas | HTTP 429 / 504 / 521 | 35s | Auto-renovação via `FAOSTATAuthManager`. Filtragem estrita em `RFB`/`RFN` antes de gravar `raw_data`. |
+| **FAOSTAT Preços PP (ONU)** | `Bearer <JWT>` (Cognito, 60 min) | **1 req / 2,0s** | Domínio `PP` retorna culturas agrícolas gerais | HTTP 429 / 504 / 521 | 35s | Filtragem rigorosa pré-`raw_data`; ignora payloads sem itens de fertilizantes. |
+| **World Bank Indicators (WDI)** | Pública (sem token) | **1 req / 1,0s** | API REST v2 aberta | HTTP 429 | 20s | Agrupamento de países por ponto-e-vírgula; executa 1x por rodada do `smart_collect`. |
+| **Google News RSS** | Pública (RSS XML) | Paralelo limitado (`max_workers=8`) | Cache de 10 min na UI | Timeout 8s | 8s | Corte temporal de 180 dias (7 dias no briefing semanal) + sanitização contra indirect injection. |
+| **Google Gemini API (IA)** | `x-goog-api-key` (Header) | Circuit breaker + rate limit por sessão | Quotas por modelo Flash | HTTP 429 / 503 | 90s | Header auth (nunca `?key=` na URL), cooldown por modelo em 429/404 e backoff exponencial + jitter em 503. |
 
 ---
 
 ## 2. Detalhamento por Provedor e Táticas de Engenharia
 
 ### 2.1. UN Comtrade (Comércio Bilateral Global)
-* **Ponto Crítico**: A cota do plano gratuito é de **apenas 500 requisições por dia**. Se um script fizer uma requisição para cada país individualmente (190+ países), a cota se esgotará em menos de 3 execuções.
-* **Boas Práticas**:
-  1. **Agrupamento**: Consultar o Brasil (`reporterCode=76`) ou o grupo de países para todos os parceiros (`partnerCode=0` ou omitido) de uma só vez para o código HS de interesse (`cmdCode=310210`, `310520`, etc.). A API permite até 100.000 registros por chamada.
-  2. **Rate Limiting Local**: Manter intervalo mínimo de **2 segundos** entre chamadas para evitar bloqueio por rajada (*burst rate*).
-  3. **Rastreamento de Cota**: Registrar o consumo de requisições na tabela `data_collection_runs` do Supabase para interromper o pipeline com segurança caso atinja 450 requisições no mesmo dia.
+- **Agrupamento:** consultar por código HS (`310210`, `310540`, `310420`, etc.) e ano, aproveitando o teto de 100.000 registros por resposta para economizar a cota diária de 500 chamadas.
+- **Limpeza pré-raw:** armazenar em `raw_data` apenas os campos relevantes de comércio (removendo chaves nulas e descrições redundantes).
 
 ### 2.2. FRED (Federal Reserve Economic Data)
-* **Ponto Crítico**: O limite oficial é de **120 requisições por minuto** (2 req/s). Se estourado, retorna `HTTP 429 Too Many Requests`.
-* **Boas Práticas**:
-  1. **Taxa Segura**: Configurar o cliente para uma taxa máxima de **1 requisição por segundo** (60 req/min), operando com 50% de margem de segurança.
-  2. **Ingestão Incremental (Delta)**: Antes de consultar uma série, o pipeline pode consultar a tabela `price_records` no Supabase, identificar a última data (`MAX(price_date)`) e passar `observation_start=YYYY-MM-DD`.
-  3. **Catálogo Expandido de Séries**: O FertiPartner monitora 9 séries principais no `DEFAULT_FRED_SERIES`:
-     * `WPU0652013A6`: Ureia Prill/Granulada FOB Golfo dos EUA (`BENCHMARK`)
-     * `WPU0652026A`: DAP FOB Golfo dos EUA (`BENCHMARK`)
-     * `PCU325311325311`: Ureia Granulada FOB Mar Báltico (`BENCHMARK`)
-     * `DHHNGSP`: Henry Hub Natural Gas Spot Price (`SPOT` em `US_HENRY_HUB_GAS`, proxy de 70-80% do custo de amônia/ureia)
-     * `WPU065201`: PPI - Fertilizantes Nitrogenados Agregado (`SPOT`)
-     * `WPU065202`: PPI - Fertilizantes Fosfatados Agregado (`SPOT`)
-     * `WPU0652013A5`: PPI - Ureia Soluções Líquidas (`CONTRACT`)
-     * `WPU06520201`: PPI - Fosfatos de Amônio MAP/DAP (`BENCHMARK`)
-     * `WPU06520202`: PPI - Superfosfatos SSP/TSP (`BENCHMARK`)
-  4. **Idempotência**: Cada série possui combinação única de `(fertilizer_id, benchmark_id, price_type, source_id)`, respeitando estritamente a restrição `uq_price_facts`.
+- **Ingestão Consolidada:** no `smart_collect.py`, o FRED é chamado uma única vez a partir do menor ano faltante (`observation_start = min_year`), evitando loops repetidos ano a ano.
+- **Preservação de Unidades Reais (RN02 / RN03):**
+  - Séries de índice PPI (`WPU0652013A6`, `WPU0652026A`, `PCU325311325311`, `WPU065201`, `WPU065202`, `WPU0652013A5`, `WPU06520201`, `WPU06520202`) são gravadas com `original_unit_code = 'INDEX_PTS'` e `standard_price_usd_per_mt = NULL`.
+  - A série de gás natural (`DHHNGSP`, proxy de 70–80% do custo energético de amônia/ureia) é gravada com `original_unit_code = 'MMBTU'` e `standard_price_usd_per_mt = NULL`.
+  - Nunca se converte índice PPI ou `USD/MMBtu` em `USD/MT`.
 
-### 2.3. Comex Stat (MDIC - Importações e Exportações do Brasil)
-* **Ponto Crítico**: A API do MDIC é um serviço público compartilhado com o portal web. Consultas com muitos detalhes combinados simultaneamente geram a mensagem: *"Você excedeu o limite de solicitações. Por favor, tente novamente em 10 segundos"*.
-* **Boas Práticas**:
-  1. **Filtro Direcionado**: Nunca solicitar a base inteira via API. Filtrar diretamente pelo array de NCMs prioritários (`filters: [{ filter: 'ncm', values: ['31021010', '31052000', '31042090'] }]`).
-  2. **Intervalo entre Chamadas**: Inserir uma pausa de **2 a 3 segundos** entre cada requisição POST.
-  3. **Backoff Específico do MDIC**: Caso a resposta contenha o aviso de 10 segundos, o coletor deve realizar um `sleep` de **12 segundos** antes de realizar a primeira retentativa.
+### 2.3. Comex Stat (MDIC — Brasil)
+- Filtrar exclusivamente pelos NCMs oficiais de fertilizantes (`31021010`, `31054000`, `31042090`, etc.), gravando `trade_records` + detalhamento por UF em `brazil_trade_details`.
+- Ignorar meses futuros do ano corrente na detecção de gaps.
+- Em caso de aviso de limite do portal, aguardar 12 segundos antes da retentativa.
 
-### 2.4. FAOSTAT (Produção e Balanço de Nutrientes - RFB / RFN)
-* **Ponto Crítico**: Token de acesso JWT expira em **60 minutos** (3600 segundos). Consultas de domínios amplos sem filtro geográfico ou temporal podem disparar *Gateway Timeout* (504) ou erro Cloudflare (521).
-* **Boas Práticas**:
-  1. **Renovação Transparente**: Utilizar o `FAOSTATAuthManager` ([`src/app/infrastructure/faostat/auth.py`](file:///c:/Users/MICRO/Desktop/FertiPartner/src/app/infrastructure/faostat/auth.py)) que checa o `exp` do JWT sem custo de rede e auto-renova o token no endpoint `/auth/login` antes de iniciar a carga.
-  2. **Fatiamento por Domínio**: Utilizar os códigos oficiais mapeados:
-     * `RFB` (*Fertilizers by Product*): Produção, importação e exportação de Ureia, DAP, MAP, MOP em toneladas físicas.
-     * `RFN` (*Fertilizers by Nutrient*): Consumo e produção em toneladas de nutrientes (N, P2O5, K2O).
-  3. **Timeout Elevado**: Configurar `timeout=35.0` no cliente HTTP, pois o processamento interno de grandes matrizes do FAOSTAT pode levar alguns segundos.
+### 2.4. FAOSTAT (Produção e Balanço de Nutrientes — `RFB` / `RFN`)
+- Utilizar `FAOSTATAuthManager` ([`src/app/infrastructure/faostat/auth.py`](../../src/app/infrastructure/faostat/auth.py)) para renovação automática de JWT Cognito.
+- Filtrar os itens de fertilizantes **antes** de persistir em `raw_data`, descartando respostas vazias ou sem correspondência no catálogo.
 
-### 2.5. World Bank Indicators API (WDI - Intensidade de Consumo)
-* **Ponto Crítico**: Resposta em estrutura de lista de 2 elementos `[metadata_dict, list_of_obs]`.
-* **Boas Práticas**:
-  1. **Agrupamento de Países**: A API suporta solicitação em lote de países separando os códigos ISO3 por ponto-e-vírgula (`/country/BRA;USA;CHN;IND/indicator/AG.CON.FERT.ZS`). Isso reduz dezenas de chamadas a uma única requisição paginada.
-  2. **Indicadores Homologados**:
-     * `AG.CON.FERT.ZS`: Fertilizer consumption (kilograms per hectare of arable land).
-     * `AG.CON.FERT.PT.ZS`: Fertilizer consumption (% of fertilizer production).
-  3. **Modelagem 4NF Dedicada**: Como o dado é macroeconômico em kg/ha (não toneladas métricas de um produto químico individual), é persistido na tabela `country_indicators`, preservando a consistência dimensional do banco.
-  4. **Sem Autenticação**: API aberta e pública, sem necessidade de credenciais ou chaves.
+### 2.5. World Bank Indicators API (WDI)
+- Agrupar países em lote (`/country/BRA;USA;CHN;IND/...`) para indicadores `AG.CON.FERT.ZS` (`kg/ha`) e `AG.CON.FERT.PT.ZS` (`%`), persistidos em `country_indicators`.
+- Executar apenas uma vez por rodada do `smart_collect.py` (indicador por país, independente de `fertilizer_id`).
 
-### 2.6. FAOSTAT Input Prices (Domínio PP - Preços ao Produtor)
-* **Ponto Crítico**: Preços pagos por agricultores por fertilizantes em moeda local ou USD por tonelada métrica.
-* **Boas Práticas**:
-  1. **Mapeamento Canônico de Itens**: Códigos de fertilizantes no domínio PP (ex: 4001 para Ureia, 4022 para DAP, 4016 para KCl) mapeados diretamente para os IDs de domínio do FertiPartner.
-  2. **Resolução Dinâmica de Benchmarks**: Preços domésticos são associados ao mercado de referência regional mais adequado (ex.: `BRAZIL_UREA_CFR` para Brasil, `US_GULF_DAP_FOB` para EUA), gravando na tabela `price_records` com `source_id = 9`.
-  3. **Comparação de Paridade**: Permite comparar o preço na porteira da fazenda (*farm-gate*) com benchmarks internacionais FOB/CFR, revelando a margem de distribuição e custos logísticos internos.
+### 2.6. FAOSTAT Input Prices (`PP`)
+- Filtrar rigorosamente pelo mapa de itens de fertilizantes **antes** de gravar em `raw_data`; caso o domínio `PP` retorne apenas culturas agrícolas (sem insumos), não persistir payload inútil.
 
 ---
 
-## 3. Padrões de Resiliência no Pipeline de Ingestão
-
-Para garantir que uma falha transitória de rede ou lentidão de um provedor não quebre o processo de carga nem corrompa os dados, todos os coletores devem seguir estes 4 princípios:
+## 3. Padrões de Resiliência e Armazenamento
 
 ### 3.1. Exponential Backoff com Full Jitter
-Sempre que ocorrer um erro transitório (`HTTP 429`, `500`, `502`, `503`, `504` ou `Timeout`), aplicar espera exponencial com variação aleatória (*jitter*):
+Para erros transitórios (`HTTP 429`, `500`, `502`, `503`, `504` ou `Timeout`):
 $$\text{espera} = \text{random}(0, \min(T_{\max}, T_{\text{base}} \times 2^{\text{tentativa}}))$$
-* **$T_{\text{base}}$**: 2 segundos.
-* **$T_{\max}$**: 30 segundos (ou 15s no caso do Comex Stat).
-* **Tentativas Máximas**: 3 a 5 tentativas antes de abortar o lote específico.
 
-### 3.2. Idempotência e Upsert no Supabase
-Nenhum coletor deve falhar se for executado duas vezes para o mesmo período:
-* Os dados brutos são registrados na tabela `raw_data` com hash SHA-256 do payload.
-* Os registros consolidados (`production_records`, `trade_records`, `price_records`, `country_indicators`) utilizam chaves compostas e `ON CONFLICT DO UPDATE` ou `DO NOTHING`, garantindo que reexecuções apenas atualizem ou ignorem dados já existentes.
+### 3.2. Idempotência e Higiene de `raw_data`
+- `BaseCollector.sanitize_raw_payload()` remove metadados voláteis (`processing_time`, `elapsedTime`, `realtime_start`, `realtime_end`, `processo_info`, `dsd`, `lastupdated`) e campos vazios antes do hash SHA-256.
+- `BaseCollector.store_raw_payload()` reutiliza o registro se o `payload_hash` já existir ou atualiza in-place pelo par `(source_id, endpoint_url)`, eliminando registros órfãos.
+- As tabelas de fatos utilizam `UPSERT` com chaves compostas canônicas.
 
-### 3.3. Transparência na Tabela de Auditoria (`data_collection_runs`)
-Antes de iniciar qualquer requisição externa, o pipeline registra:
-1. `source_id` e `status = 'RUNNING'`;
-2. Ao final de cada lote, atualiza `records_ingested` e `records_rejected`;
-3. Em caso de falha irreversível, registra `status = 'FAILED'` e `error_message` detalhada para facilitar o diagnóstico.
+### 3.3. Auditoria em `data_collection_runs`
+Toda execução registra início, término, status (`SUCCESS`, `PARTIAL_SUCCESS`, `FAILED`), `records_fetched`, `records_inserted`, metadados de escopo e `error_message` (visíveis em **Infraestrutura > Saúde dos Pipelines**).
 
 ---
 
-## 4. Ordem Recomendada de Povoamento do Banco
-
-Para respeitar as chaves estrangeiras e a Quarta Forma Normal (4NF) do banco, a ingestão deve ocorrer na seguinte ordem:
+## 4. Ordem Recomendada de Povoamento
 
 ```mermaid
 graph TD
-    A["1. Catálogo Base (Já Populado)"] --> B["2. FRED API (Preços Internacionais e Insumos)"]
-    A --> C["3. Comex Stat (Comércio Brasil NCM)"]
-    B --> D["4. UN Comtrade (Comércio Bilateral Global)"]
+    A["1. Catálogo Base (schema.sql)"] --> B["2. FRED (Índices PPI e Gás Natural)"]
+    A --> C["3. Comex Stat (Comércio Brasil + UF)"]
+    B --> D["4. UN Comtrade (Fluxos Bilaterais Globais)"]
     C --> D
-    D --> E["5. FAOSTAT (Produção e Consumo RFB)"]
-    E --> F["6. World Bank (Indicadores WDI kg/ha)"]
-    F --> G["7. FAOSTAT PP (Preços ao Produtor)"]
-    G --> H["8. Materialização / Teste das Views Analíticas"]
+    D --> E["5. FAOSTAT (Produção RFB/RFN)"]
+    E --> F["6. World Bank (Indicadores WDI)"]
+    F --> G["7. Validação das Views e Cobertura"]
 ```
-
-1. **Catálogo Base**: `fertilizers`, `countries`, `measurement_units`, `currencies`, `price_markets` (*já semeados no schema inicial*).
-2. **Séries de Preços e Insumos (FRED)**: Volume leve, rápido de validar e popula `price_records` (inclui gás natural Henry Hub).
-3. **Comércio Exterior do Brasil (Comex Stat)**: Popula `trade_records` com foco em NCM de fertilizantes e aduana brasileira.
-4. **Comércio Global (UN Comtrade)**: Popula os fluxos mundiais de comércio bilateral para subsidiar o Sankey e indicadores de dependência.
-5. **Produção e Consumo Mundial (FAOSTAT RFB)**: Popula `production_records` e `consumption_records`.
-6. **Indicadores Macroeconômicos (World Bank WDI)**: Popula `country_indicators` com intensidade por área arável (kg/ha).
-7. **Preços Pagos por Agricultores (FAOSTAT PP)**: Popula `price_records` com cotações na porteira da fazenda.
-8. **Validação das Views**: Executar a suíte de integração para verificar o recálculo dos indicadores de market share e dependência externa brasileira.
-
