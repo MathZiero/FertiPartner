@@ -10,10 +10,9 @@ class TestE2EAllPagesRender:
     @pytest.mark.parametrize(
         "route_path",
         [
-            # Visão Geral & Documentação
+            # Visão Geral (Início / README)
             "",
             "inicio",
-            "readme",
             # Primários: Nitrogenados
             "fert-ureia",
             "fert-amonia-anidra",
@@ -36,7 +35,8 @@ class TestE2EAllPagesRender:
             "noticias-mercado",
             "fertipartner-ai",
             "observabilidade",
-            "software",
+            "cobertura-banco",
+            "observabilidade-ia",
         ],
     )
     def test_page_renders_cleanly_without_exceptions(self, driver, app_url, route_path):

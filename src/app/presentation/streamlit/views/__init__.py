@@ -1,7 +1,6 @@
 """Vistas e páginas analíticas do FertiPartner."""
 
 from app.presentation.streamlit.views import (
-    v01_inicio as view_inicio,
     v02_documentacao_readme as view_documentacao_readme,
     v01_market_overview as view_market_overview,
     v02_fertilizers_catalog as view_fertilizers_catalog,
@@ -18,7 +17,6 @@ from app.presentation.streamlit.views import (
 )
 
 __all__ = [
-    "view_inicio",
     "view_documentacao_readme",
     "view_market_overview",
     "view_fertilizers_catalog",

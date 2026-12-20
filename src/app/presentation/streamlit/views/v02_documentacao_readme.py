@@ -1,23 +1,20 @@
-"""View para visualização da documentação oficial (README.md) da codebase."""
+"""Página inicial da plataforma: renderiza o README.md oficial da codebase."""
 
 from pathlib import Path
 import streamlit as st
 
-from app.presentation.streamlit.components.ui import (
-    render_header,
-    render_source_badge,
-)
+from app.presentation.streamlit.components.ui import render_header
 
 ROOT_DIR = Path(__file__).resolve().parents[5]
 README_PATH = ROOT_DIR / "README.md"
 
 
 def render_view() -> None:
-    """Renderiza o arquivo README.md da codebase diretamente no Streamlit."""
+    """Renderiza o arquivo README.md diretamente como página inicial no Streamlit."""
     render_header(
-        title="Documentação do Projeto (README)",
-        subtitle="Especificações de engenharia, arquitetura de dados 4NF, agentes de IA com GuardRails e guia de execução da plataforma FertiPartner.",
-        badge_text="Codebase Docs",
+        title="Início (README)",
+        subtitle="Visão de produto, capacidades da plataforma e documentação técnica do FertiPartner.",
+        badge_text="Início",
         badge_type="emerald",
     )
 
@@ -42,9 +39,6 @@ def render_view() -> None:
 
     with st.container(border=True):
         st.markdown(readme_content, unsafe_allow_html=True)
-
-    st.divider()
-    render_source_badge("Repositório Oficial FertiPartner • GitHub", "Markdown Nativo")
 
 
 if __name__ == "__main__":
