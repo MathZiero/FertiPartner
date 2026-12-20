@@ -18,8 +18,7 @@ Este documento consolida perfis de uso, organização atual dos módulos, requis
 FertiPartner (https://fertipartner.streamlit.app)
 │
 ├── Visão Geral
-│   ├── Início (KPIs reais do banco e acesso rápido)
-│   └── Documentação (README)
+│   └── Início (README)
 │
 ├── Catálogo de Fertilizantes (13 painéis)
 │   ├── Primários: Nitrogenados (Ureia, Amônia Anidra, Nitrato de Amônio, Sulfato de Amônio)
@@ -57,7 +56,7 @@ FertiPartner (https://fertipartner.streamlit.app)
 | **RF16 / RF17** | Filtros interativos e rastreabilidade de fonte | Implementado | Filtros por ano/unidade/série/tópico e metadados de fonte no banco e no README |
 | **RF18 / RF19 / RF20** | Coleta automatizada, auditoria e camada raw | Implementado | `smart_collect.py` (cron diário 08:00 UTC), `data_collection_runs` e `raw_data` sanitizada |
 | **RF21** | Padronização de fertilizantes | Implementado | Catálogo canônico 4NF com sinônimos, NCM, HS6, CAS e `find_fertilizer_in_catalog` |
-| **RF22** | Página inicial com indicadores reais | Implementado | `v01_inicio.py` com status real de conexão, volume analítico e última coleta |
+| **RF22** | Página inicial com visão geral da plataforma | Implementado | `v02_documentacao_readme.py` (`Início (README)`) |
 | **RF23** | Inteligência setorial e insights por IA | Implementado | `FertiPartner.AI` (chat com 9 tools), Diagnóstico por Produto, Briefing Semanal e barômetros de sentimento |
 | **RF24** | Exportação de dados (CSV/XLSX/JSON) | Adiado | Removido intencionalmente da UI para manter experiência limpa; avaliável em versões futuras |
 

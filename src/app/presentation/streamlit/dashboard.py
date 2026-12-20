@@ -53,13 +53,13 @@ def _find_pages_dir() -> Path:
         Path.cwd() / "src" / "app" / "presentation" / "streamlit" / "pages",
     ]
     for candidate in candidates:
-        if candidate.is_dir() and ((candidate / "01_inicio.py").is_file() or (candidate / "01_visao_geral.py").is_file()):
+        if candidate.is_dir() and ((candidate / "02_documentacao_readme.py").is_file() or (candidate / "01_visao_geral.py").is_file()):
             return candidate.resolve()
 
     current = Path(__file__).resolve().parent
     while current.parent != current:
         candidate = current / "src" / "app" / "presentation" / "streamlit" / "pages"
-        if candidate.is_dir() and ((candidate / "01_inicio.py").is_file() or (candidate / "01_visao_geral.py").is_file()):
+        if candidate.is_dir() and ((candidate / "02_documentacao_readme.py").is_file() or (candidate / "01_visao_geral.py").is_file()):
             return candidate.resolve()
         current = current.parent
 
@@ -70,18 +70,12 @@ PAGES_DIR = _find_pages_dir()
 CATALOG_DIR = PAGES_DIR / "catalogo_de_fertilizantes"
 
 # Visão Geral
-p_inicio = st.Page(
-    str(PAGES_DIR / "01_inicio.py"),
-    title="Início",
+p_readme = st.Page(
+    str(PAGES_DIR / "02_documentacao_readme.py"),
+    title="Início (README)",
     icon=":material/home:",
     default=True,
     url_path="inicio",
-)
-p_readme = st.Page(
-    str(PAGES_DIR / "02_documentacao_readme.py"),
-    title="Documentação (README)",
-    icon=":material/description:",
-    url_path="readme",
 )
 
 # Primários: Nitrogenados
@@ -154,7 +148,7 @@ secundarios_pages = [p_enxofre]
 micronutrientes_pages = [p_micronutrientes]
 
 pages = {
-    "Visão Geral": [p_inicio, p_readme],
+    "Visão Geral": [p_readme],
     "Catálogo de Fertilizantes": [
         *nitrogenados_pages,
         *fosfatados_pages,
@@ -179,8 +173,7 @@ is_inteligencia = pg in [p_analises, p_noticias, p_ai]
 is_infraestrutura = pg in [p_observabilidade, p_cobertura_banco, p_observabilidade_ia]
 
 with st.sidebar:
-    st.page_link(p_inicio, label="Início", icon=":material/home:", width="stretch")
-    st.page_link(p_readme, label="Documentação (README)", icon=":material/description:", width="stretch")
+    st.page_link(p_readme, label="Início (README)", icon=":material/home:", width="stretch")
 
     st.divider()
 

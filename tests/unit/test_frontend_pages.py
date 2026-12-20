@@ -10,7 +10,6 @@ from app.presentation.streamlit.components import ui
 PAGES_DIR = Path(__file__).resolve().parents[2] / "src" / "app" / "presentation" / "streamlit" / "pages"
 
 PAGE_FILES = [
-    "01_inicio.py",
     "01_visao_geral.py",
     "02_documentacao_readme.py",
     "03_producao_global.py",
@@ -109,8 +108,10 @@ def test_dashboard_compiles_and_contains_updated_categories():
     assert "Primários: Potássicos" in content, "Subdivisão 'Primários: Potássicos' não encontrada no dashboard"
     assert "Secundários" in content, "Categoria 'Secundários' não encontrada no dashboard"
     assert "Micronutrientes" in content, "Categoria 'Micronutrientes' não encontrada no dashboard"
+    assert "01_inicio.py" not in content, "Página antiga 01_inicio.py deve ter sido removida do dashboard"
     assert "02_documentacao_readme.py" in content, "Página 02_documentacao_readme.py não encontrada no dashboard"
-    assert "Documentação (README)" in content, "Documentação (README) não encontrada no dashboard"
+    assert "Início (README)" in content, "Label 'Início (README)' não encontrado no dashboard"
+    assert "Documentação (README)" not in content, "Label antigo 'Documentação (README)' não deve existir no dashboard"
     assert 'with st.expander("Inteligência"' in content or '"Inteligência"' in content, "Categoria 'Inteligência' não encontrada no dashboard"
     assert "10_noticias_mercado.py" in content, "Página 10_noticias_mercado.py não encontrada no dashboard"
     assert "Radar de Notícias NPK" in content, "Radar de Notícias NPK não encontrado no dashboard"
@@ -190,6 +191,20 @@ def test_clean_architecture_dependency_boundaries():
         text = py_file.read_text(encoding="utf-8")
         assert "app.presentation" not in text, f"Application importa presentation em {py_file}"
         assert "import streamlit" not in text, f"Application importa streamlit em {py_file}"
+
+
+def test_readme_structure_deploy_link_once_and_no_private_doc_links():
+    """Valida que o README tem o link do deploy apenas uma vez no início, dois blocos e sem links internos quebrados."""
+    readme_path = Path(__file__).resolve().parents[2] / "README.md"
+    text = readme_path.read_text(encoding="utf-8")
+    assert text.count("fertipartner.streamlit.app") <= 2  # markdown link [texto](url) conta 2 se texto=url, 1 se texto descritivo
+    assert text.count("https://fertipartner.streamlit.app") == 1
+    assert "Visão de Produto" in text
+    assert "Visão de Software" in text
+    assert "Documentação Técnica Complementar" not in text
+    assert "./docs/" not in text
+    assert "img.shields.io/badge" in text
+
 
 
 

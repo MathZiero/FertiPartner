@@ -1,10 +1,10 @@
-"""Página 1: Início (compatibilidade com 01_visao_geral.py)."""
+"""Página de entrada de compatibilidade delegando para Início (README)."""
 
-from app.presentation.streamlit.views.v01_inicio import render_view
+from app.presentation.streamlit.views.v02_documentacao_readme import render_view
 
 
 def render_page() -> None:
-    """Renderiza a página Início delegando para v01_inicio."""
+    """Renderiza a página Início (README) delegando para v02_documentacao_readme."""
     render_view()
 
 

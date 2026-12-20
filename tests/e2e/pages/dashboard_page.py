@@ -13,9 +13,8 @@ class DashboardPage(BasePage):
 
     # 100% das rotas da aplicação
     ROUTES_VISAO_GERAL = [
-        "",                     # Início (Home)
-        "inicio",               # Início explicit
-        "readme",               # Documentação Oficial (README)
+        "",                     # Início (README)
+        "inicio",               # Início (README) explícito
     ]
 
     ROUTES_CATALOGO_NPK = [
