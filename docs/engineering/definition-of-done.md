@@ -1,37 +1,39 @@
 # Definition of Done (DoD) — FertiPartner
 
-A **Definition of Done** estabelece os critérios mínimos de qualidade e integridade que devem ser atendidos antes que qualquer tarefa, funcionalidade ou correção seja considerada concluída.
+A **Definition of Done** estabelece os critérios mínimos de qualidade, arquitetura, segurança e documentação exigidos antes de qualquer tarefa ser considerada concluída.
 
 ---
 
-## 1. Código e Implementação
+## 1. Código e Arquitetura
 
-- [ ] A solução atende a todos os requisitos funcionais e não funcionais descritos na especificação/tarefa.
-- [ ] O código respeita os padrões arquiteturais de Clean Architecture e DDD em `src/app/`.
-- [ ] Tipagem estática (Type Hints) completa em todas as novas funções e métodos.
-- [ ] Nenhuma dependência externa desnecessária foi introduzida.
-- [ ] Ausência de "code smells", código duplicado ou comentários temporários esquecidos (ex: `# TODO`).
-
----
-
-## 2. Testes e Qualidade
-
-- [ ] Testes unitários cobrindo as regras de negócio e casos de borda em `tests/unit/`.
-- [ ] Testes de integração implementados quando há interação com I/O, banco ou fontes de dados em `tests/integration/`.
-- [ ] Todos os testes da suíte passam com sucesso (`pytest`).
-- [ ] Não há regressão de funcionalidades existentes.
+- [ ] A solução atende aos requisitos da tarefa operando **exclusivamente com dados reais** (sem dados mockados ou sintéticos na aplicação).
+- [ ] Respeita integralmente a Clean Architecture em `src/app/` (`presentation/` sem regras de negócio; `domain/` e `application/` sem imports de `presentation/` ou `streamlit`).
+- [ ] Tipagem estática completa verificada sem erros via `uv run pyright`.
+- [ ] Zero emojis em interfaces, mensagens de sistema e textos institucionais.
+- [ ] Zero credenciais, chaves ou fragmentos de segredos expostos em código, URLs, logs ou UI.
 
 ---
 
-## 3. Documentação e Rastreabilidade
+## 2. Testes e Qualidade (TDD)
 
-- [ ] Se a mudança introduzir novas decisões arquiteturais relevantes, um ADR foi registrado em `docs/architecture/decisions/`.
-- [ ] Documentação técnica ou de requisitos (`docs/`) atualizada, se aplicável.
-- [ ] Código devidamente documentado com docstrings em funções públicas e contratos.
+- [ ] Comportamentos novos ou corrigidos especificados por testes unitários antes da implementação (ciclo RED -> GREEN -> REFACTOR).
+- [ ] Suíte unitária completa passando localmente (`uv run pytest tests/unit -q`).
+- [ ] Testes de fronteira arquitetural e contratos de páginas aprovados.
+- [ ] Sem regressões em funcionalidades existentes.
 
 ---
 
-## 4. Revisão e Integração
+## 3. Documentação e Governança
 
-- [ ] Revisão de código concluída.
-- [ ] Pipelines de CI/CD executados e aprovados sem alertas ou falhas.
+- [ ] Explicações conceituais, metodológicas e de software consolidadas no `README.md` (mantendo a UI limpa).
+- [ ] Documentos vivos afetados em `docs/` atualizados com o estado real da aplicação.
+- [ ] Novos ADRs registrados em `docs/architecture/decisions/` quando houver decisão arquitetural estruturante.
+- [ ] Plano da tarefa atualizado e movido de `plans/active/` para `plans/completed/` ao finalizar.
+
+---
+
+## 4. Integração e Controle de Alterações
+
+- [ ] Alterações desenvolvidas em branch dedicada (nunca diretamente na `main`).
+- [ ] Workflow de CI (`.github/workflows/ci.yml`) verde.
+- [ ] Operações de `git merge` e `git push` executadas apenas após confirmação explícita.

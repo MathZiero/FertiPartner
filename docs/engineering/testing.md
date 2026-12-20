@@ -1,6 +1,6 @@
 # Estratégia e Padrões de Testes — FertiPartner
 
-Este documento define a estratégia de testes automatizados adotada no projeto **FertiPartner**.
+Este documento define a estratégia de testes automatizados (TDD) adotada no **FertiPartner**, alinhada à skill `skills/tdd/skill.md` e à CI em `.github/workflows/ci.yml`.
 
 ---
 
@@ -8,62 +8,56 @@ Este documento define a estratégia de testes automatizados adotada no projeto *
 
 ```text
        / \
-      /   \      E2E Tests (End-to-End)
-     /     \     - Fluxos completos de ponta a ponta
+      /   \      E2E Tests (tests/e2e/ — Selenium)
+     /     \     - Navegação e fluxos completos em browser
     /───────\
-   /         \   Integration Tests
-  /           \  - Integrações com banco, APIs e pipelines
+   /         \   Integration Tests (tests/integration/ — marcador @pytest.mark.integration)
+  /           \  - Conectividade controlada com banco e coletores
  /─────────────\
-/               \ Unit Tests
-───────────────── - Regras de negócio, entidades e use cases isolados
+/               \ Unit Tests (tests/unit/ — 479+ testes determinísticos)
+───────────────── - Regras de domínio, analytics, IA, guardrails, segurança BYOK e fronteiras Clean Architecture
 ```
 
 ---
 
-## 2. Estrutura de Diretórios de Testes
+## 2. Cobertura Real da Suíte Unitária
 
-Os testes estão organizados em:
+A suíte unitária (`tests/unit/`, atualmente com **479 testes passando**) valida sem dependência de rede ou credenciais de produção:
 
-* `tests/unit/`:
-  * Foco em lógica de domínio, validações e casos de uso isolados.
-  * Execução rápida e sem dependências de rede, I/O ou banco de dados externo.
-  * Utilizam mocks/stubs para contratos externos.
-* `tests/integration/`:
-  * Foco na comunicação entre componentes (ex: repositórios com banco de dados real/em memória, parsers de arquivos brutos).
-* `tests/e2e/`:
-  * Foco no fluxo completo desde a ingestão de dados até o cálculo de indicadores e respostas de apresentação.
-* `tests/conftest.py`:
-  * Fixtures globais compartilhadas entre os módulos de teste.
+- **Domínio & Analytics (`tests/unit/domain/`):** regras de mercado, proteção contra assimetria temporal, preservação de unidades reais, paridades `±1σ`, concentração HHI, correlação de Pearson, volatilidade CV %, sentimento de notícias, métricas de observabilidade, prompts, schema das 9 tools e suíte adversarial de `AIGuardrails`.
+- **Aplicação & IA (`tests/unit/application/`, `tests/unit/test_ai_*.py`):** `FertiPartnerAIOrchestrator` (compactação de histórico, síntese final obrigatória, telemetria), `ToolRegistry` (grounding estrito sem vazamento entre produtos), `ProductDiagnosticUseCase` e `ExecutiveBriefingUseCase` (Structured Outputs + cache), `SessionRateLimiter`, `SecretApiKey` e `scrub_secret`.
+- **Infraestrutura (`tests/unit/infrastructure/`):** `GeminiClient` (autenticação por header `x-goog-api-key`, `ModelCircuitBreaker`, streaming SSE, failover), `SupabaseConfig` (aliases + `NEW_SUPABASE_SERVICE_ROLE_KEY`), `secrets_bridge.py`, fallback do `SupabaseMarketRepository` e todos os coletores (`Comex`, `Comtrade`, `FAOSTAT`, `FRED`, `World Bank`).
+- **Apresentação & Fronteiras (`tests/unit/presentation/`, `tests/unit/test_frontend_pages.py`):** integridade e compilação de todas as páginas Streamlit, ausência de dados mock/sintéticos, ausência de emojis/badges de terceiros indevidos e verificação automática de que `domain/` e `application/` nunca importam `presentation/` nem `streamlit`.
+- **Scripts (`tests/unit/scripts/`):** `smart_collect.py` (`GapDetector`, `SmartCollector`, meses futuros, fontes não mapeadas) e scripts CLI.
 
 ---
 
-## 3. Execução dos Testes
+## 3. Comandos Oficiais de Execução
 
-Utilizamos o **pytest** como ferramenta padrão de execução:
+Todos os comandos utilizam **uv** para garantir o ambiente reproduzível definido em `uv.lock`:
 
 ```bash
-# Executar todos os testes
-pytest
+# Suíte completa de testes unitários (rápida e determinística)
+uv run pytest tests/unit -q
 
-# Executar apenas testes unitários
-pytest tests/unit
+# Comando oficial executado pela CI (.github/workflows/ci.yml)
+uv run pytest -m "not integration"
 
-# Executar apenas testes de integração
-pytest tests/integration
+# Verificação estática de tipos
+uv run pyright
 
-# Executar apenas testes e2e
-pytest tests/e2e
+# Apenas testes de integração (requer ambiente de teste configurado)
+uv run pytest tests/integration
 
-# Executar com relatório detalhado e medição de cobertura
-pytest --cov=src
+# Apenas testes E2E (requer aplicação rodando e Chrome/WebDriver)
+uv run pytest tests/e2e
 ```
 
 ---
 
-## 4. Diretrizes e Boas Práticas
+## 4. Diretrizes Obrigatórias (TDD)
 
-* **Padrão AAA (Arrange, Act, Assert)**: Todo teste deve ser estruturado claramente nas três etapas.
-* **Isolamento e Determinismo**: Testes não devem depender da ordem de execução nem de estado persistente compartilhado entre casos.
-* **Nomes Descritivos**: O nome da função de teste deve descrever o cenário e o resultado esperado:
-  * Exemplo: `def test_should_raise_error_when_fertilizer_percentage_is_negative():`
-* **Testes de Borda (Edge Cases)**: Cobrir valores nulos, coleções vazias, dados incompletos e erros de rede esperados.
+1. Seguir o ciclo **RED -> GREEN -> REFACTOR** antes de cada implementação.
+2. Estruturar testes no padrão **AAA (Arrange, Act, Assert)** com isolamento total e independência de ordem.
+3. Nunca utilizar credenciais de produção ou dados reais sensíveis em testes locais ou de CI.
+4. Garantir execução verde local (`uv run pytest tests/unit -q` e `uv run pyright`) antes de qualquer commit.
