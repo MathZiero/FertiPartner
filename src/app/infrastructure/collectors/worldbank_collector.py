@@ -118,15 +118,8 @@ class WorldBankCollector(BaseCollector):
                     if not observations:
                         break
 
-                    # Armazena payload bruto para rastreabilidade 4NF
-                    raw_id = self.store_raw_payload(
-                        endpoint_url=f"{endpoint_url}?date={start_year}:{end_year}&page={page}",
-                        payload_data=data,
-                        collection_run_id=run_id,
-                        reference_date=f"{end_year}-12-31",
-                    )
-
                     rows_to_insert = []
+                    matched_observations = []
                     for obs in observations:
                         if not isinstance(obs, dict):
                             continue
@@ -142,7 +135,6 @@ class WorldBankCollector(BaseCollector):
                         iso3 = str(obs.get("countryiso3code") or obs.get("country", {}).get("id", "")).strip().upper()
                         country_id = self.resolve_country_id(iso3)
                         if not country_id:
-                            # Tenta pelo nome do país
                             c_name = obs.get("country", {}).get("value")
                             country_id = self.resolve_country_id(c_name)
 
@@ -155,6 +147,11 @@ class WorldBankCollector(BaseCollector):
                         except (ValueError, TypeError):
                             continue
 
+                        matched_observations.append({
+                            "countryiso3code": iso3,
+                            "date": str(year_int),
+                            "value": val_float,
+                        })
                         rows_to_insert.append({
                             "country_id": country_id,
                             "indicator_code": ind_code,
@@ -164,10 +161,17 @@ class WorldBankCollector(BaseCollector):
                             "unit_code": unit_code,
                             "data_status": "OFFICIAL",
                             "source_id": self.source_id,
-                            "raw_data_id": raw_id,
                         })
 
                     if rows_to_insert:
+                        raw_id = self.store_raw_payload(
+                            endpoint_url=f"{endpoint_url}?date={start_year}:{end_year}&page={page}",
+                            payload_data={"indicator": ind_code, "observations": matched_observations},
+                            collection_run_id=run_id,
+                            reference_date=f"{end_year}-12-31",
+                        )
+                        for r in rows_to_insert:
+                            r["raw_data_id"] = raw_id
                         res = (
                             self.supabase.table("country_indicators")
                             .upsert(

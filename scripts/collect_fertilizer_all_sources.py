@@ -57,6 +57,8 @@ def run_comex_stat_pipeline(
     year: int,
     dry_run: bool = False,
     flow: str = "both",
+    month_start: int = 1,
+    month_end: int = 12,
 ) -> dict[str, Any]:
     """Executa a coleta do MDIC Comex Stat para o fertilizante especificado."""
     from app.infrastructure.collectors.comex_stat_collector import (
@@ -78,7 +80,7 @@ def run_comex_stat_pipeline(
             payload = {
                 "flow": fl,
                 "monthDetail": True,
-                "period": {"from": f"{year}-01", "to": f"{year}-12"},
+                "period": {"from": f"{year}-{month_start:02d}", "to": f"{year}-{month_end:02d}"},
                 "filters": [{"filter": "ncm", "values": ncms}],
                 "details": ["ncm", "country", "state"],
                 "metrics": ["metricFOB", "metricKG"],
@@ -89,7 +91,13 @@ def run_comex_stat_pipeline(
         return {"status": "SUCESSO", "records": total_recs, "details": f"NCM {', '.join(ncms)} (dry-run)"}
 
     for fl in flows:
-        res = collector.run(year=year, month_start=1, month_end=12, flow=fl, ncms=ncms)
+        res = collector.run(
+            year=year,
+            month_start=month_start,
+            month_end=month_end,
+            flow=fl,
+            ncms=ncms,
+        )
         total_recs += res.get("records_inserted", 0)
 
     return {"status": "SUCESSO", "records": total_recs, "details": f"NCM {', '.join(ncms)}"}
@@ -134,13 +142,8 @@ def run_faostat_pipeline(
         ]
         return {"status": "SUCESSO", "records": len(matched), "details": f"{len(area_codes)} polos FAO (dry-run)"}
 
-    try:
-        res = collector.run(year=year, area_codes=area_codes, fertilizer_id=fertilizer_id)
-        return {"status": "SUCESSO", "records": res.get("records_inserted", 0), "details": f"{len(area_codes)} polos FAO"}
-    except Exception as exc:
-        logger.warning("Falha na API online FAOSTAT (%s). Aplicando benchmarks de contingência...", exc)
-        inserted = run_offline_benchmarks(target_year=year, target_fert_id=fertilizer_id)
-        return {"status": "SUCESSO", "records": inserted, "details": "Fallback benchmarks FAOSTAT/IFA"}
+    res = collector.run(year=year, area_codes=area_codes, fertilizer_id=fertilizer_id)
+    return {"status": "SUCESSO", "records": res.get("records_inserted", 0), "details": f"{len(area_codes)} polos FAO"}
 
 
 def run_fred_pipeline(
@@ -200,6 +203,7 @@ def run_comtrade_pipeline(
     year: int,
     dry_run: bool = False,
     top_n: int = 10,
+    max_requests: int | None = None,
 ) -> dict[str, Any]:
     """Executa a descoberta de top players e fluxos bilaterais na ONU (UN Comtrade)."""
     from app.infrastructure.collectors.comtrade_collector import UNComtradeCollector
@@ -207,7 +211,7 @@ def run_comtrade_pipeline(
     collector = UNComtradeCollector()
     hs_codes = [c for c, fid in collector.hs_fertilizer_map.items() if fid == fertilizer_id]
     if not hs_codes:
-        return {"status": "IGNORADO", "records": 0, "details": "Nenhum código HS mapeado na ONU para este produto"}
+        return {"status": "IGNORADO", "records": 0, "requests_made": 0, "details": "Nenhum código HS mapeado na ONU para este produto"}
 
     if dry_run:
         total_traders = 0
@@ -217,13 +221,20 @@ def run_comtrade_pipeline(
         return {
             "status": "SUCESSO",
             "records": total_traders,
+            "requests_made": collector.requests_made,
             "details": f"HS {', '.join(hs_codes)} Top {top_n} (dry-run)",
         }
 
-    res = collector.run_auto_top_flows(period=year, top_n=top_n, cmd_codes=hs_codes)
+    res = collector.run_auto_top_flows(
+        period=year,
+        top_n=top_n,
+        cmd_codes=hs_codes,
+        max_requests=max_requests,
+    )
     return {
         "status": "SUCESSO",
         "records": res.get("records_inserted", 0),
+        "requests_made": res.get("requests_made", collector.requests_made),
         "details": f"HS {', '.join(hs_codes)} Top {top_n}",
     }
 
@@ -231,6 +242,7 @@ def run_comtrade_pipeline(
 def run_worldbank_pipeline(
     year: int,
     dry_run: bool = False,
+    end_year: int | None = None,
 ) -> dict[str, Any]:
     """Executa a coleta de indicadores de intensidade de fertilizantes no Banco Mundial."""
     from app.infrastructure.collectors.worldbank_collector import (
@@ -240,18 +252,19 @@ def run_worldbank_pipeline(
     )
 
     collector = WorldBankCollector()
+    target_end = end_year if end_year is not None else year
     country_arg = ";".join(DEFAULT_TOP_COUNTRIES_ISO3[:5])
 
     if dry_run:
         url = f"{WB_INDICATORS_BASE_URL}/country/{country_arg}/indicator/AG.CON.FERT.ZS"
-        params = {"format": "json", "per_page": 5, "date": f"{year}:{year}"}
+        params = {"format": "json", "per_page": 5, "date": f"{year}:{target_end}"}
         resp = collector.http.get(url, params=params)
         data = resp.json()
         obs = data[1] if isinstance(data, list) and len(data) > 1 and isinstance(data[1], list) else []
-        return {"status": "SUCESSO", "records": len(obs), "details": f"Indicadores WB (dry-run, ano {year})"}
+        return {"status": "SUCESSO", "records": len(obs), "details": f"Indicadores WB (dry-run, {year}:{target_end})"}
 
-    res = collector.run(start_year=year, end_year=year)
-    return {"status": "SUCESSO", "records": res.get("records_inserted", 0), "details": f"Indicadores WB (ano {year})"}
+    res = collector.run(start_year=year, end_year=target_end)
+    return {"status": "SUCESSO", "records": res.get("records_inserted", 0), "details": f"Indicadores WB ({year}:{target_end})"}
 
 
 def run_faostat_prices_pipeline(

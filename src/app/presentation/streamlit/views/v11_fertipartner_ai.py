@@ -1,164 +1,184 @@
-"""View principal da página dedicada do FertiPartner.AI."""
+"""View principal do FertiPartner.AI: chat analítico limpo, BYOK seguro e transparência de fontes."""
+
+from __future__ import annotations
 
 import streamlit as st
 
-from app.domain.ai.entities import ChatMessage, ChatRole
+from app.application.use_cases.ai.copilot_orchestrator import TOOL_HUMAN_LABELS
+from app.domain.ai.entities import ChatRole
 from app.presentation.streamlit.components.ui import render_header
 from app.presentation.streamlit.services.ai_service import FertiAIService
 
+SUGGESTED_PROMPTS: list[tuple[str, str]] = [
+    ("Dependência externa da Ureia", "Qual a dependência externa e o balanço recente da Ureia no Brasil?"),
+    ("Produção global e HHI do KCl", "Quais os maiores produtores globais de Cloreto de Potássio (KCl) e qual o índice HHI?"),
+    ("Cobertura atual do banco", "Qual a cobertura atual de dados e última coleta registrada no FertiPartner?"),
+    ("Notícias recentes de logística", "Quais os principais fatos recentes sobre frete e logística portuária de fertilizantes?"),
+]
 
-def render_view() -> None:
-    """Renderiza a interface de chat analítico do FertiPartner.AI."""
-    render_header(
-        title="FertiPartner.AI - Inteligência Analítica de Mercado",
-        subtitle="Assistente analítico especialista em fertilizantes, cotações de mercado, rotas comerciais, balanço de abastecimento e fatos recentes do setor.",
-        badge_text="Powered by Google Gemini",
-        badge_type="emerald",
-    )
 
-    api_key = FertiAIService.get_api_key()
+def _format_tools_caption(tools_used: list[str], model_used: str | None = None) -> str:
+    parts: list[str] = []
+    if tools_used:
+        labels = [
+            TOOL_HUMAN_LABELS.get(t, t.replace("get_", "").replace("_", " ").title()).replace("Consultando ", "").replace("Verificando ", "").capitalize()
+            for t in tools_used
+        ]
+        parts.append(f"Fontes consultadas: {', '.join(labels)}")
+    if model_used:
+        parts.append(f"Modelo: {model_used}")
+    return " • ".join(parts)
 
-    # Se não houver chave configurada (nem no .env/st.secrets nem informada pelo usuário)
-    if not api_key:
-        FertiAIService.render_api_key_setup_card()
-        return
 
-    # Inicializa histórico na sessão
-    if "ai_chat_history" not in st.session_state:
-        st.session_state.ai_chat_history = []
-
-    # Barra de status da credencial e controle de modelo
+def _render_settings_bar() -> None:
+    """Barra superior minimalista: status seguro sem vazamento de chave + popover discreto de BYOK/modelo."""
     is_user_key = FertiAIService.is_using_user_key()
-    active_masked = FertiAIService.get_masked_active_key()
+    status_label = FertiAIService.get_key_status_label()
+    badge_color = "blue" if is_user_key else "emerald"
 
-    c_model, c_clear, c_opt = st.columns([5, 1.5, 2.0])
-    with c_model:
-        available_models = FertiAIService.get_available_models()
-        curr_model = FertiAIService.get_selected_model()
-        if curr_model not in available_models:
-            curr_model = available_models[0]
-            FertiAIService.set_selected_model(curr_model)
-
-        sel_model = st.selectbox(
-            "Modelo Gemini:",
-            available_models,
-            index=available_models.index(curr_model) if curr_model in available_models else 0,
-            key="sb_select_gemini_model",
-            label_visibility="collapsed",
-            help="Se o modelo selecionado atingir o limite de quota ou sobrecarga temporária, o sistema fará failover automático para os demais modelos da lista.",
+    c_status, c_clear, c_cfg = st.columns([6.5, 1.8, 2.2])
+    with c_status:
+        st.markdown(
+            f"<div style='padding-top: 0.45rem;'>"
+            f"<span class='fp-badge fp-badge-{badge_color}' style='font-size: 0.76rem;'>{status_label}</span>"
+            f"</div>",
+            unsafe_allow_html=True,
         )
-        if sel_model != curr_model:
-            FertiAIService.set_selected_model(sel_model)
-            st.rerun()
 
     with c_clear:
         if st.button("Limpar Chat", width="stretch"):
             st.session_state.ai_chat_history = []
             st.rerun()
 
-    with c_opt:
-        if is_user_key:
-            if st.button("Restaurar Padrão", width="stretch", help="Reverte para a chave padrão gratuita do sistema"):
-                FertiAIService.clear_user_key()
-                st.rerun()
-        else:
-            st.markdown(
-                f"<div style='font-size: 0.78rem; color: #2D6A4F; font-weight: 600; text-align: center; padding-top: 0.5rem;'>"
-                f"🟢 Chave Padrão Ativa ({active_masked})"
-                f"</div>",
-                unsafe_allow_html=True,
-            )
+    with c_cfg:
+        with st.popover("Configurações", width="stretch"):
+            available_models = FertiAIService.get_available_models()
+            curr_model = FertiAIService.get_selected_model()
+            if curr_model not in available_models:
+                curr_model = available_models[0]
+                FertiAIService.set_selected_model(curr_model)
 
-    # Expander discreto para chave própria opcional (BYOK)
-    with st.expander("🔑 Configurar Chave Própria do Google Gemini (Opcional)", expanded=False):
-        st.caption(
-            "O FertiPartner.AI já está ativo com a chave padrão do sistema gratuita e resiliência de quotas. "
-            "Caso você possua uma chave própria do Google AI Studio e prefira utilizá-la, configure abaixo:"
-        )
-        col_k, col_b = st.columns([4, 1.5])
-        with col_k:
+            sel_model = st.selectbox(
+                "Modelo preferencial",
+                available_models,
+                index=available_models.index(curr_model),
+                key="sb_select_gemini_model",
+            )
+            if sel_model != curr_model:
+                FertiAIService.set_selected_model(sel_model)
+                st.rerun()
+
+            st.divider()
+            st.markdown("**Chave pessoal de API (opcional)**")
+            st.caption("Armazenada apenas na memória desta sessão e enviada via cabeçalho seguro.")
+
             custom_key_in = st.text_input(
-                "Sua chave pessoal Gemini:",
+                "Chave pessoal",
                 type="password",
-                placeholder="AIzaSy...",
+                placeholder="Cole sua chave de API",
                 key="input_user_custom_key",
                 label_visibility="collapsed",
             )
-        with col_b:
-            if st.button("Aplicar Minha Chave", width="stretch", type="primary"):
-                if custom_key_in and len(custom_key_in.strip()) > 15:
-                    FertiAIService.set_user_key(custom_key_in)
-                    st.success("Chave personalizada ativada com sucesso!")
+            c_apply, c_remove = st.columns(2)
+            with c_apply:
+                if st.button("Aplicar", width="stretch", type="primary"):
+                    ok, err = FertiAIService.set_user_key(custom_key_in)
+                    if ok:
+                        st.success("Chave pessoal ativada.")
+                        st.rerun()
+                    else:
+                        st.error(err or "Chave inválida.")
+            with c_remove:
+                if st.button("Remover", width="stretch", disabled=not is_user_key):
+                    FertiAIService.clear_user_key()
                     st.rerun()
-                else:
-                    st.error("Insira uma chave válida.")
 
-    st.markdown("<div style='height: 0.5rem;'></div>", unsafe_allow_html=True)
 
-    # Exibição do histórico de mensagens
-    chat_container = st.container()
-    with chat_container:
-        if not st.session_state.ai_chat_history:
-            st.markdown(
-                """
-                <div style="
-                    background: #FFFFFF;
-                    border: 1px dashed #CBD5E1;
-                    border-radius: 12px;
-                    padding: 2rem;
-                    text-align: center;
-                    color: #64748B;
-                    margin: 1rem 0;
-                ">
-                    <div style="font-size: 1.1rem; font-weight: 700; color: #1B4332; margin-bottom: 0.5rem;">
-                        Bem-vindo ao FertiPartner.AI
-                    </div>
-                    <div style="font-size: 0.88rem; line-height: 1.5; max-width: 600px; margin: 0 auto;">
-                        Faça perguntas sobre cotações, rotas de importação, balanço de consumo de safras, relação de troca e dados agronômicos. O FertiPartner.AI consultará automaticamente as bases de dados e fatos recentes para formular análises precisas.
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
+def _process_prompt(prompt_text: str) -> None:
+    """Executa uma consulta do usuário com rate limit seguro e feedback progressivo."""
+    allowed, rate_msg = FertiAIService.check_rate_limit()
+    if not allowed:
+        st.warning(rate_msg or "Limite temporário de consultas atingido.")
+        return
+
+    with st.chat_message("user"):
+        st.markdown(prompt_text)
+
+    orchestrator = FertiAIService.get_orchestrator()
+
+    with st.chat_message("assistant"):
+        with st.status("Consultando dados reais...", expanded=False) as status_box:
+            def _on_status(step_label: str) -> None:
+                status_box.update(label=step_label)
+                status_box.write(step_label)
+
+            response, updated_history = orchestrator.ask(
+                history=st.session_state.ai_chat_history,
+                user_prompt=prompt_text,
+                status_callback=_on_status,
             )
+            status_box.update(
+                label="Consulta concluída" if response.is_success else "Falha na consulta",
+                state="complete" if response.is_success else "error",
+            )
+
+        if response.is_success:
+            st.markdown(response.content)
+            caption = _format_tools_caption(response.tools_used, response.model_used)
+            if caption:
+                st.caption(caption)
+            st.session_state.ai_chat_history = updated_history
         else:
-            for msg in st.session_state.ai_chat_history:
-                if msg.role == ChatRole.USER:
-                    with st.chat_message("user"):
-                        st.markdown(msg.content)
-                elif msg.role == ChatRole.MODEL and msg.content:
-                    with st.chat_message("assistant"):
-                        st.markdown(msg.content)
+            st.error(response.error_message or "Não foi possível processar sua consulta.")
 
-    # Input do Chat
-    user_input = st.chat_input("Digite sua dúvida estratégica, econômica ou agronômica sobre fertilizantes...")
 
-    if user_input:
-        # Exibe mensagem do usuário imediatamente
-        with st.chat_message("user"):
-            st.markdown(user_input)
+def render_view() -> None:
+    """Renderiza a interface de chat analítico do FertiPartner.AI."""
+    render_header(
+        title="FertiPartner.AI",
+        subtitle="Consultas em linguagem natural fundamentadas nos dados reais do banco e notícias do setor.",
+        badge_text="Assistente Analítico",
+        badge_type="emerald",
+    )
 
-        orchestrator = FertiAIService.get_orchestrator()
+    if not FertiAIService.get_api_key():
+        FertiAIService.render_api_key_setup_card()
+        return
 
-        with st.chat_message("assistant"):
-            with st.spinner("FertiPartner.AI consultando bases de dados e formulando análise..."):
-                response, updated_history = orchestrator.ask(
-                    history=st.session_state.ai_chat_history,
-                    user_prompt=user_input,
-                )
+    if "ai_chat_history" not in st.session_state:
+        st.session_state.ai_chat_history = []
 
-                if response.is_success:
-                    st.markdown(response.content)
-                    meta_info = []
-                    if response.tools_used:
-                        tools_label = ", ".join([t.replace("get_", "").replace("_", " ").title() for t in response.tools_used])
-                        meta_info.append(f"Fontes consultadas: {tools_label}")
-                    if response.model_used:
-                        meta_info.append(f"Modelo: {response.model_used}")
-                    if meta_info:
-                        st.caption(" • ".join(meta_info))
-                    st.session_state.ai_chat_history = updated_history
-                else:
-                    st.error(response.error_message or "Ocorreu um erro ao processar sua consulta.")
+    _render_settings_bar()
+    st.write("")
+
+    queued_prompt: str | None = None
+
+    if not st.session_state.ai_chat_history:
+        st.markdown("##### Sugestões para começar")
+        cols = st.columns(2, gap="small")
+        for idx, (label, full_prompt) in enumerate(SUGGESTED_PROMPTS):
+            with cols[idx % 2]:
+                if st.button(label, key=f"ai_prompt_chip_{idx}", width="stretch"):
+                    queued_prompt = full_prompt
+        st.write("")
+    else:
+        for msg in st.session_state.ai_chat_history:
+            if msg.role == ChatRole.USER:
+                with st.chat_message("user"):
+                    st.markdown(msg.content)
+            elif msg.role == ChatRole.MODEL and msg.content:
+                with st.chat_message("assistant"):
+                    st.markdown(msg.content)
+                    caption = _format_tools_caption(msg.tools_used, msg.model_used)
+                    if caption:
+                        st.caption(caption)
+
+    user_input = st.chat_input("Pergunte sobre preços, rotas comerciais, produção global, balanço nacional ou notícias...")
+    active_prompt = queued_prompt or user_input
+    if active_prompt:
+        _process_prompt(active_prompt)
+        if queued_prompt:
+            st.rerun()
 
 
 if __name__ == "__main__":

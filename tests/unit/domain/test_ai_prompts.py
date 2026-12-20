@@ -53,7 +53,7 @@ class TestAIPromptsAndToolsSchema:
 
     def test_tools_schema_structure_and_types(self):
         assert isinstance(GEMINI_TOOLS_DECLARATIONS, list)
-        assert len(GEMINI_TOOLS_DECLARATIONS) == 6
+        assert len(GEMINI_TOOLS_DECLARATIONS) == 9
 
         tool_names = {t["name"] for t in GEMINI_TOOLS_DECLARATIONS}
         expected_names = {
@@ -61,6 +61,9 @@ class TestAIPromptsAndToolsSchema:
             "get_price_trends",
             "get_trade_and_import_flows",
             "get_brazil_supply_balance",
+            "get_global_production_rankings",
+            "get_brazil_uf_distribution",
+            "get_data_coverage",
             "get_recent_news_7d",
             "get_market_sentiment_barometers",
         }

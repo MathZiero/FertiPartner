@@ -34,14 +34,17 @@ def render_view() -> None:
     df_trade = FertiDataService.get_bilateral_trade_flows()
 
     if df_dep.empty:
-        st.warning("Dados de mercado brasileiro indisponíveis.")
+        st.info("Dados insuficientes: ainda não há registros reais de mercado brasileiro disponíveis no banco de dados.")
         return
 
     # Seletor de Ano ou Fertilizante
     c1, c2 = st.columns([6, 6])
     with c1:
-        years = sorted(df_dep["ref_year"].dropna().unique().tolist(), reverse=True)
-        selected_year = st.selectbox("Ano de Referência:", years, index=0) if years else 2024
+        years = sorted(df_dep["ref_year"].dropna().unique().astype(int).tolist(), reverse=True)
+        if not years:
+            st.info("Dados insuficientes: nenhum ano de referência disponível para o Brasil.")
+            return
+        selected_year = st.selectbox("Ano de Referência:", years, index=0)
     with c2:
         fert_options = ["Todos"] + sorted(df_dep["fertilizer_name"].dropna().unique().tolist())
         selected_fert = st.selectbox("Fertilizante:", fert_options)
@@ -182,14 +185,18 @@ def render_view() -> None:
                 st.info("Distribuição por UF não disponível.")
 
         with c_uf_table:
-            st.markdown("###### Ranking dos Principais Estados Consumidores")
+            st.markdown("###### Ranking dos Principais Estados (Dados Reais)")
             if not df_uf.empty:
+                has_qty = "quantity_mt" in df_uf.columns and df_uf["quantity_mt"].notna().any()
+                cols_uf = ["uf", "state_name", "share_pct", "quantity_mt"] if has_qty else ["uf", "state_name", "share_pct", "records"]
+                avail_uf = [c for c in cols_uf if c in df_uf.columns]
                 st.dataframe(
-                    df_uf.rename(columns={
+                    df_uf[avail_uf].rename(columns={
                         "uf": "UF",
                         "state_name": "Estado",
                         "share_pct": "Participação (%)",
-                        "quantity_mt": "Volume Estimado (MT)",
+                        "quantity_mt": "Volume Real (MT)",
+                        "records": "Registros Aduaneiros",
                     }),
                     column_config={
                         "Participação (%)": st.column_config.ProgressColumn(
@@ -198,32 +205,37 @@ def render_view() -> None:
                             min_value=0,
                             max_value=100,
                         ),
-                        "Volume Estimado (MT)": st.column_config.NumberColumn(format="%d MT"),
+                        "Volume Real (MT)": st.column_config.NumberColumn(format="%d MT"),
                     },
                     width="stretch",
                     hide_index=True,
                 )
+            else:
+                st.info("Dados insuficientes: nenhum detalhe aduaneiro por UF disponível no banco de dados.")
 
     with tab_suppliers:
         st.markdown("##### Origem das Importações do Brasil por País Parceiro")
-        br_imports = df_trade[
-            (df_trade["importer_country"] == "Brasil") | (df_trade["importer_iso3"] == "BRA")
-        ]
-        if not br_imports.empty:
-            supp_agg = br_imports.groupby("exporter_country")["total_quantity_mt"].sum().reset_index()
-            supp_agg = supp_agg.sort_values(by="total_quantity_mt", ascending=False)
-            fig_supp = px.pie(
-                supp_agg,
-                names="exporter_country",
-                values="total_quantity_mt",
-                hole=0.5,
-                color_discrete_sequence=FERTI_COLORS,
-            )
-            fig_supp.update_traces(textinfo="percent+label", textposition="inside")
-            apply_ferti_theme(fig_supp, height=360, show_legend=False)
-            st.plotly_chart(fig_supp, width="stretch", config=get_default_plotly_config())
+        if df_trade.empty or "importer_country" not in df_trade.columns:
+            st.info("Dados insuficientes: ainda não há fluxos bilaterais de importação do Brasil no banco de dados.")
         else:
-            st.info("Registros de fornecedores do Brasil não encontrados.")
+            br_imports = df_trade[
+                (df_trade["importer_country"] == "Brasil") | (df_trade["importer_iso3"] == "BRA")
+            ]
+            if not br_imports.empty:
+                supp_agg = br_imports.groupby("exporter_country")["total_quantity_mt"].sum().reset_index()
+                supp_agg = supp_agg.sort_values(by="total_quantity_mt", ascending=False)
+                fig_supp = px.pie(
+                    supp_agg,
+                    names="exporter_country",
+                    values="total_quantity_mt",
+                    hole=0.5,
+                    color_discrete_sequence=FERTI_COLORS,
+                )
+                fig_supp.update_traces(textinfo="percent+label", textposition="inside")
+                apply_ferti_theme(fig_supp, height=360, show_legend=False)
+                st.plotly_chart(fig_supp, width="stretch", config=get_default_plotly_config())
+            else:
+                st.info("Dados insuficientes: nenhum registro real de fornecedores do Brasil encontrado.")
 
     st.divider()
     st.markdown("##### Tabela Consolidada de Dependência Comercial")

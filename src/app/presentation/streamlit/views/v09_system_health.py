@@ -1,202 +1,186 @@
-"""Status das Fontes, Auditoria e Observabilidade Operacional."""
+"""Saúde dos Pipelines & Fontes: monitoramento limpo e espaçado das coletas."""
 
-import streamlit as st
+from __future__ import annotations
+
 import pandas as pd
+import streamlit as st
 
-from app.presentation.streamlit.services.data_service import FertiDataService
-from app.presentation.streamlit.components.ui import (
-    render_header,
-    render_kpi_card,
-    render_source_badge,
-    render_download_csv_button,
+from app.domain.analytics.observability_rules import (
+    compute_pipeline_health_kpis,
+    filter_audit_runs,
+    normalize_status_label,
 )
+from app.presentation.streamlit.components.ui import render_header, render_kpi_card
+from app.presentation.streamlit.services.data_service import FertiDataService
+
+
+def _format_ts_br(raw_val: object) -> str:
+    if not raw_val or str(raw_val) in ("Sem execução registrada", "Pendente de execução", "None", "nan"):
+        return "Sem execução"
+    try:
+        return pd.to_datetime(str(raw_val)).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return str(raw_val)
 
 
 def render_view() -> None:
     render_header(
-        title="Observabilidade & Fontes de Dados",
-        subtitle="Monitoramento operacional das rotinas de ingestão de dados, integridade dos pipelines e auditoria de fontes oficiais.",
-        badge_text="Observabilidade",
+        title="Saúde dos Pipelines & Fontes",
+        subtitle="Status das integrações oficiais e histórico recente das rotinas de coleta.",
+        badge_text="Infraestrutura",
         badge_type="emerald",
     )
 
     is_connected = FertiDataService.check_connection()
     df_runs = FertiDataService.get_audit_runs()
     df_sources = FertiDataService.get_sources_status()
+    kpis = compute_pipeline_health_kpis(df_runs, df_sources)
 
-    # Controles superiores
-    c_btn, _ = st.columns([3, 9])
+    _, c_btn = st.columns([9, 3])
     with c_btn:
-        if st.button("Atualizar Métricas & Limpar Cache", icon=":material/refresh:", width="stretch"):
+        if st.button("Atualizar dados", icon=":material/refresh:", width="stretch"):
             st.cache_data.clear()
             st.rerun()
 
-    c1, c2, c3 = st.columns(3)
+    st.write("")
+
+    # 1. Resumo Operacional
+    c1, c2, c3, c4 = st.columns(4, gap="medium")
     with c1:
         render_kpi_card(
-            title="Conexão Supabase / PostgreSQL",
-            value="Operacional" if is_connected else "Modo Resiliente",
-            delta="Online (Segurança RLS)" if is_connected else "Modo Resiliente",
-            delta_positive=True if is_connected else False,
-            help_text="Banco de dados em nuvem",
+            title="Banco de Dados",
+            value="Online" if is_connected else "Indisponível",
+            delta="Supabase PostgreSQL",
+            delta_positive=is_connected,
         )
     with c2:
-        active_sources = len(df_sources) if not df_sources.empty else 4
         render_kpi_card(
-            title="Fontes Integradas Ativas",
-            value=f"{active_sources} Provedores",
-            delta="MDIC • Comtrade • FAO • FRED",
-            delta_positive=True,
-            help_text="Pipelines com retentativa e backoff",
+            title="Fontes Monitoradas",
+            value=f"{kpis['active_sources']}" if kpis["active_sources"] > 0 else "Dados insuficientes",
+            delta="Conectores cadastrados",
+            delta_positive=kpis["active_sources"] > 0,
         )
     with c3:
-        total_runs = len(df_runs) if not df_runs.empty else 0
+        sr = kpis["success_rate_pct"]
         render_kpi_card(
-            title="Rotinas de Ingestão Monitoradas",
-            value=f"{total_runs} Execuções",
-            delta="Auditoria Contínua",
-            delta_positive=True,
-            help_text="Logs em data_collection_runs",
+            title="Taxa de Sucesso",
+            value=f"{sr:.1f}%" if sr is not None else "Dados insuficientes",
+            delta=f"{kpis['failed_runs']} falhas nas últimas {kpis['total_runs']}" if kpis["total_runs"] > 0 else None,
+            delta_positive=(sr >= 80.0) if sr is not None else None,
+        )
+    with c4:
+        render_kpi_card(
+            title="Última Coleta",
+            value=_format_ts_br(kpis["last_run_at"]),
+            delta=f"{kpis['total_runs']} execuções recentes" if kpis["total_runs"] > 0 else "Sem registros",
+            delta_positive=kpis["last_run_at"] is not None,
         )
 
+    st.write("")
     st.divider()
+    st.write("")
 
-    tab_runs, tab_sources, tab_consistency, tab_sla = st.tabs([
-        "Histórico de Coletas & Ingestões",
-        "Fontes de Dados Mapeadas",
-        "Matriz de Consistência Temporal",
-        "Políticas Operacionais & SLAs",
-    ])
+    # 2. Grade Visual de Cards por Fonte
+    st.markdown("### Status por Fonte de Dados")
+    st.write("")
 
-    with tab_runs:
-        st.markdown("##### Execuções Recentes do Pipeline de Dados")
-        st.caption("Histórico detalhado de cada rotina disparada, com os parâmetros/escopos requisitados e tempo de execução.")
-        if not df_runs.empty:
-            cols_show = ["source_name", "requested_data", "status", "records_count", "records_fetched", "started_at", "execution_time_sec"]
-            existing_cols = [c for c in cols_show if c in df_runs.columns]
-            df_display = df_runs[existing_cols].copy()
+    if df_sources.empty:
+        st.info("Dados insuficientes: nenhuma fonte cadastrada retornada pelo banco de dados.")
+    else:
+        rows_list = df_sources.to_dict(orient="records")
+        cols_per_row = 3
+        for i in range(0, len(rows_list), cols_per_row):
+            chunk = rows_list[i : i + cols_per_row]
+            cols = st.columns(cols_per_row, gap="medium")
+            for col, src in zip(cols, chunk):
+                label, badge_color = normalize_status_label(src.get("last_status"))
+                last_ts = _format_ts_br(src.get("last_ingestion"))
+                records_in = int(src.get("records_inserted") or 0)
+                freq = str(src.get("frequency") or "MENSAL").title()
+                scope = str(src.get("requested_data") or "Sem execução registrada")
 
-            # Formatar timestamp de início
-            if "started_at" in df_display.columns:
-                df_display["started_at"] = pd.to_datetime(df_display["started_at"]).dt.strftime("%d/%m/%Y %H:%M:%S")
-
-            st.dataframe(
-                df_display.rename(columns={
-                    "source_name": "Fonte Provedora",
-                    "requested_data": "Dado Requisitado / Escopo",
-                    "status": "Status",
-                    "records_count": "Inseridos",
-                    "records_fetched": "Obtidos",
-                    "started_at": "Horário Início",
-                    "execution_time_sec": "Duração (s)",
-                }),
-                column_config={
-                    "Inseridos": st.column_config.NumberColumn(format="%d"),
-                    "Obtidos": st.column_config.NumberColumn(format="%d"),
-                    "Duração (s)": st.column_config.NumberColumn(format="%.1f s"),
-                },
-                width="stretch",
-                hide_index=True,
-            )
-            render_download_csv_button(df_runs, filename="historico_ingestoes_fertipartner.csv")
-        else:
-            st.info("Nenhum log de execução encontrado.")
-
-    with tab_sources:
-        st.markdown("##### Fontes Oficiais Estruturadas no Ecossistema")
-        st.caption("Data e hora da última ingestão bem-sucedida e parâmetros requisitados de cada conector externo.")
-        if not df_sources.empty:
-            df_src_display = df_sources.copy()
-            if "last_ingestion" in df_src_display.columns:
-                def format_ts(val):
-                    if not val or val == "Pendente de execução":
-                        return "Pendente de execução"
-                    try:
-                        return pd.to_datetime(val).strftime("%d/%m/%Y %H:%M:%S")
-                    except Exception:
-                        return str(val)
-                df_src_display["last_ingestion"] = df_src_display["last_ingestion"].apply(format_ts)
-
-            st.dataframe(
-                df_src_display.rename(columns={
-                    "source_name": "Provedor / API",
-                    "source_code": "Código",
-                    "frequency": "Frequência",
-                    "last_ingestion": "Última Ingestão",
-                    "last_status": "Último Status",
-                    "records_inserted": "Registros Ingeridos",
-                    "requested_data": "Último Dado Requisitado",
-                }),
-                column_config={
-                    "Registros Ingeridos": st.column_config.NumberColumn(format="%d"),
-                },
-                width="stretch",
-                hide_index=True,
-            )
-        else:
-            st.info("Nenhuma fonte cadastrada.")
-
-    with tab_consistency:
-        st.markdown("##### Auditoria de Consistência & Assimetria Temporal")
-        st.caption("Monitoramento do pareamento entre fontes com calendários de divulgação distintos (Comércio Aduaneiro vs Censo de Produção vs Séries de Preços).")
-
-        df_matrix = FertiDataService.get_database_consistency_matrix()
-        if not df_matrix.empty:
-            # Cards de resumo
-            c_c1, c_c2, c_c3 = st.columns(3)
-            with c_c1:
-                synced_count = (df_matrix["synchronization_status"] == "FULLY_SYNCHRONIZED").sum()
-                st.metric("Pares Totalmente Sincronizados", f"{synced_count} Séries", "Trade + Produção + Preço")
-            with c_c2:
-                pending_prod = (df_matrix["synchronization_status"] == "AWAITING_PRODUCTION_SURVEY").sum()
-                st.metric("Aguardando Censo Produção", f"{pending_prod} Séries", "Defasagem típica de 1-2 anos")
-            with c_c3:
-                pending_trade = (df_matrix["synchronization_status"] == "AWAITING_TRADE_DATA").sum()
-                st.metric("Aguardando Comércio Exterior", f"{pending_trade} Séries", "Atualização aduaneira pendente")
-
+                with col:
+                    with st.container(border=True):
+                        st.markdown(
+                            f"""
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.6rem;">
+                                <div style="font-size:0.98rem; font-weight:700; color:#1B4332;">{src.get('source_name', 'Fonte')}</div>
+                                <span class="fp-badge fp-badge-{badge_color}" style="font-size:0.72rem;">{label}</span>
+                            </div>
+                            <div style="font-size:0.82rem; color:#4B5563; line-height:1.7;">
+                                <div><b>Frequência:</b> {freq}</div>
+                                <div><b>Última execução:</b> {last_ts}</div>
+                                <div><b>Inseridos na última rodada:</b> {records_in:,}</div>
+                                <div style="color:#6B7280; margin-top:0.25rem;">{scope}</div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
             st.write("")
-            status_labels = {
-                "FULLY_SYNCHRONIZED": "Totalmente Sincronizado",
-                "AWAITING_PRODUCTION_SURVEY": "Aguardando Censo Produção (FAO/IFA)",
-                "AWAITING_TRADE_DATA": "Aguardando Aduana (Comex/Comtrade)",
-                "PARTIAL_DATA": "Parcial / Histórico",
-            }
-            df_m_disp = df_matrix.copy()
-            if "synchronization_status" in df_m_disp.columns:
-                df_m_disp["Status Integridade"] = df_m_disp["synchronization_status"].map(status_labels).fillna(df_m_disp["synchronization_status"])
-
-            st.dataframe(
-                df_m_disp.rename(columns={
-                    "ref_year": "Ano Ref.",
-                    "fertilizer_name": "Fertilizante",
-                    "trade_records_count": "Fluxos Comércio",
-                    "prod_records_count": "Registros Produção",
-                    "producing_countries_count": "Países Produtores",
-                    "price_points_count": "Pontos de Preço",
-                })[["Ano Ref.", "Fertilizante", "Fluxos Comércio", "Registros Produção", "Países Produtores", "Pontos de Preço", "Status Integridade"]],
-                width="stretch",
-                hide_index=True,
-            )
-            render_download_csv_button(df_matrix, filename="matriz_consistencia_banco_dados.csv")
-        else:
-            st.info("Matriz de consistência não disponível.")
-
-    with tab_sla:
-        st.markdown("##### Políticas de Coleta & SLAs Operacionais")
-        st.markdown(
-            """
-            - **MDIC Comex Stat**: Atualização mensal até o 10º dia útil de cada mês com dados consolidados da balança comercial brasileira.
-            - **UN Comtrade**: Atualização mensal das matrizes bilaterais globais para fluxos de importação e exportação.
-            - **FAOSTAT / IFA**: Sincronização anual de dados consolidados de capacidade industrial e balanço aparente de safras.
-            - **FRED / Banco Mundial**: Séries históricas de benchmarks internacionais (Ureia Black Sea, MAP US Gulf, KCl Vancouver).
-            - **Google News RSS Feed**: Captura contínua de publicações setoriais com janela temporal de 180 dias (4.320 horas).
-            
-            Para consultar a arquitetura completa do sistema, modelagem 4NF e especificações técnicas de código, acesse a página **Software** no menu lateral.
-            """
-        )
 
     st.divider()
-    render_source_badge("Logs de Execução & Auditoria FertiPartner", "Tempo Real")
+    st.write("")
+
+    # 3. Histórico de Execuções com Filtros Limpos
+    st.markdown("### Histórico de Execuções")
+    st.write("")
+
+    if df_runs.empty:
+        st.info("Dados insuficientes: nenhum log de execução encontrado em data_collection_runs.")
+        return
+
+    f1, f2, f3 = st.columns([4, 3, 2], gap="medium")
+    source_options = ["Todas"] + sorted(df_runs["source_name"].dropna().astype(str).unique().tolist())
+    with f1:
+        sel_source = st.selectbox("Fonte:", source_options, index=0, key="obs_runs_source")
+    with f2:
+        sel_status = st.selectbox("Status:", ["Todos", "SUCCESS", "PARTIAL_SUCCESS", "FAILED"], index=0, key="obs_runs_status")
+    with f3:
+        sel_limit = st.selectbox("Exibir:", [10, 25, 50], index=0, key="obs_runs_limit")
+
+    st.write("")
+
+    df_filtered, df_errors = filter_audit_runs(
+        df_runs,
+        source_filter=sel_source,
+        status_filter=sel_status,
+        limit=int(sel_limit),
+    )
+
+    if df_filtered.empty:
+        st.info("Nenhuma execução encontrada para os filtros selecionados.")
+        return
+
+    df_disp = df_filtered.copy()
+    if "started_at" in df_disp.columns:
+        df_disp["started_at"] = df_disp["started_at"].apply(_format_ts_br)
+
+    display_cols = ["started_at", "source_name", "status_label", "records_count", "execution_time_sec", "requested_data"]
+    existing_cols = [c for c in display_cols if c in df_disp.columns]
+
+    st.dataframe(
+        df_disp[existing_cols].rename(columns={
+            "started_at": "Início",
+            "source_name": "Fonte",
+            "status_label": "Status",
+            "records_count": "Inseridos",
+            "execution_time_sec": "Duração (s)",
+            "requested_data": "Escopo",
+        }),
+        column_config={
+            "Inseridos": st.column_config.NumberColumn(format="%d"),
+            "Duração (s)": st.column_config.NumberColumn(format="%.1f s"),
+        },
+        width="stretch",
+        hide_index=True,
+    )
+
+    if not df_errors.empty:
+        st.write("")
+        with st.expander(f"Detalhes de falhas registradas ({len(df_errors)})", expanded=False):
+            for _, err_row in df_errors.iterrows():
+                ts = _format_ts_br(err_row.get("started_at"))
+                st.markdown(f"**{err_row.get('source_name', 'Fonte')}** ({ts}): `{err_row.get('error_message')}`")
 
 
 if __name__ == "__main__":

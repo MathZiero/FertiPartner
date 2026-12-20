@@ -31,7 +31,7 @@ def render_view() -> None:
     df_trade = FertiDataService.get_bilateral_trade_flows()
 
     if df_trade.empty:
-        st.warning("Dados de fluxos bilaterais não disponíveis.")
+        st.info("Dados insuficientes: ainda não há registros reais de fluxos bilaterais disponíveis no banco de dados.")
         return
 
     # Controles
@@ -41,8 +41,11 @@ def render_view() -> None:
         selected_fert = st.selectbox("Fertilizante:", fert_options)
 
     with c2:
-        years = sorted(df_trade["trade_year"].dropna().unique().tolist(), reverse=True)
-        selected_year = st.selectbox("Ano de Referência:", years, index=0) if years else 2023
+        years = sorted(df_trade["trade_year"].dropna().unique().astype(int).tolist(), reverse=True)
+        if not years:
+            st.info("Dados insuficientes: nenhum ano comercial disponível.")
+            return
+        selected_year = st.selectbox("Ano de Referência:", years, index=0)
 
     with c3:
         metric_choice = st.radio(
@@ -114,7 +117,7 @@ def render_view() -> None:
                         "<b>Destino:</b> %{target.label}<br>"
                         + (
                             "<b>Volume:</b> %{value:,.0f} MT<extra></extra>"
-                            if metric_choice == "Volume (MT)"
+                            if "Volume" in metric_choice
                             else "<b>Valor:</b> $ %{value:,.2f} USD<extra></extra>"
                         )
                     ),
@@ -147,7 +150,7 @@ def render_view() -> None:
         }),
         column_config={
             f"Total ({metric_choice})": st.column_config.NumberColumn(
-                format="%d MT" if metric_choice == "Volume (MT)" else "$ %d"
+                format="%d MT" if "Volume" in metric_choice else "$ %d"
             )
         },
         width="stretch",

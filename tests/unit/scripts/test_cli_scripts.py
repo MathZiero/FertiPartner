@@ -197,21 +197,23 @@ def test_collect_faostat_dry_run_tests_api_availability(monkeypatch, capsys):
     assert "Resposta recebida da FAOSTAT para área" in captured.out
 
 
-def test_collect_faostat_fallback_to_benchmarks_on_api_error(monkeypatch, capsys):
-    """Comportamento: Se a API online da FAO falhar, deve acionar automaticamente a contingência de benchmarks consolidados."""
+def test_collect_faostat_fails_explicitly_without_offline_fallback_on_api_error(monkeypatch, capsys):
+    """Comportamento: Se a API online da FAO falhar sem --offline-benchmarks, deve falhar com código 1 e NÃO gravar benchmarks manuais automaticamente."""
     monkeypatch.setattr("sys.argv", ["collect_faostat_production.py", "--year", "2023"])
 
     with patch("scripts.collect_faostat_production.FAOSTATCollector") as MockCollector, \
-         patch("scripts.collect_faostat_production.run_offline_benchmarks", return_value=15) as mock_bench:
+         patch("scripts.collect_faostat_production.run_offline_benchmarks") as mock_bench:
         instance = MockCollector.return_value
         instance.run.side_effect = RuntimeError("FAOSTAT server 503 Service Unavailable")
 
-        script_faostat.main()
+        with pytest.raises(SystemExit) as exc_info:
+            script_faostat.main()
 
-        mock_bench.assert_called_once_with(target_year=2023)
+        assert exc_info.value.code == 1
+        mock_bench.assert_not_called()
 
     captured = capsys.readouterr()
-    assert "Aplicando benchmarks mundiais consolidados..." in captured.out
+    assert "Nenhum dado offline foi gravado automaticamente" in captured.out
 
 
 # ==============================================================================

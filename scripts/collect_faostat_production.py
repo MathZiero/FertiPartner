@@ -214,12 +214,10 @@ def main() -> None:
         print(f"Tempo total: {elapsed:.1f} segundos")
         print("=" * 75 + "\n")
     except Exception as exc:
-        logger.warning("Falha na coleta online da FAO (%s). Recorrendo à consolidação de benchmarks...", exc)
-        print("\n[AVISO] API FAOSTAT indisponível ou token não renovado. Aplicando benchmarks mundiais consolidados...")
-        if args.fertilizer_id is not None:
-            run_offline_benchmarks(target_year=args.year, target_fert_id=args.fertilizer_id)
-        else:
-            run_offline_benchmarks(target_year=args.year)
+        logger.error("Falha na coleta online da FAO (%s). Nenhum dado manual/benchmark será gravado automaticamente.", exc)
+        print(f"\n[ERRO] Falha na coleta online da API FAOSTAT: {exc}")
+        print("[INFO] Nenhum dado offline foi gravado automaticamente. Corrija o token/conexão ou use explicitamente '--offline-benchmarks'.\n")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

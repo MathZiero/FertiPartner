@@ -1,10 +1,13 @@
-"""Cliente de integração com a API do Google Gemini (generateContent) com suporte a resiliência multi-modelos."""
+"""Adaptador HTTP resiliente para a API Gemini (header auth, circuit breaker, streaming SSE e structured outputs)."""
+
+from __future__ import annotations
 
 import json
 import logging
 import os
+import random
 import time
-from typing import Any
+from typing import Any, Iterator
 import httpx
 
 try:
@@ -12,37 +15,54 @@ try:
 except ImportError:
     load_dotenv = None
 
-from app.domain.ai.entities import AIResponse, ChatMessage, ChatRole, ToolCall, ToolResult
+from app.domain.ai.credentials import mask_secret, scrub_secret
+from app.domain.ai.entities import AIResponse, ChatMessage, ChatRole, ToolCall
 
 logger = logging.getLogger(__name__)
 
 
-def mask_secret(secret: str | None) -> str:
-    """Mascara credenciais sensíveis para prevenir leakage em logs, traces e interfaces."""
-    if not secret:
-        return "None"
-    clean = secret.strip()
-    if len(clean) <= 8:
-        return "***"
-    return f"{clean[:4]}...{clean[-4:]}"
+class ModelCircuitBreaker:
+    """Circuit breaker em memória com cooldown por modelo após HTTP 429 ou 404."""
+
+    def __init__(self, cooldown_seconds: float = 120.0) -> None:
+        self.cooldown_seconds = cooldown_seconds
+        self._tripped_until: dict[str, float] = {}
+
+    def trip(self, model_name: str, cooldown_override: float | None = None) -> None:
+        duration = cooldown_override if cooldown_override is not None else self.cooldown_seconds
+        self._tripped_until[model_name] = time.monotonic() + duration
+
+    def is_open(self, model_name: str) -> bool:
+        until = self._tripped_until.get(model_name)
+        if until is None:
+            return False
+        if time.monotonic() >= until:
+            self._tripped_until.pop(model_name, None)
+            return False
+        return True
+
+    def reset(self) -> None:
+        self._tripped_until.clear()
+
+
+_GLOBAL_CIRCUIT_BREAKER = ModelCircuitBreaker(cooldown_seconds=120.0)
 
 
 class GeminiClient:
-    """Cliente HTTP resiliente para a API Google Gemini v1beta com failover em pool de quotas."""
+    """Adaptador de infraestrutura que implementa LLMGateway para a família Gemini."""
 
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
     DEFAULT_MODEL = "gemini-3.5-flash-lite"
     DEFAULT_FALLBACK_MODELS = [
-        "gemini-2.5-flash-lite",
-        "gemini-3.0-flash",
-        "gemini-3.1-flash",
-        "gemini-3.1-flash-lite",
-        "gemini-3.5-flash",
         "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
         "gemini-3.6-flash",
         "gemini-3.7-flash",
         "gemini-3.8-flash",
-
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-flash",
+        "gemini-3.0-flash",
+        "gemini-2.5-flash-lite",
     ]
 
     def __init__(
@@ -50,6 +70,8 @@ class GeminiClient:
         api_key: str | None = None,
         model_name: str | None = None,
         fallback_models: list[str] | None = None,
+        circuit_breaker: ModelCircuitBreaker | None = None,
+        http_client: httpx.Client | None = None,
     ) -> None:
         self.api_key = (api_key if api_key is not None else self._resolve_env_key()).strip()
         self.model_name = (model_name or self.DEFAULT_MODEL).removeprefix("models/")
@@ -60,31 +82,35 @@ class GeminiClient:
         else:
             self.fallback_models = list(self.DEFAULT_FALLBACK_MODELS)
 
-        self._http_client = httpx.Client(
+        self._circuit_breaker = circuit_breaker if circuit_breaker is not None else _GLOBAL_CIRCUIT_BREAKER
+        self._owns_http_client = http_client is None
+        self._http_client = http_client or httpx.Client(
             timeout=httpx.Timeout(90.0, connect=20.0, read=90.0, write=30.0)
         )
 
+    def close(self) -> None:
+        """Fecha o pool HTTP se pertencer a esta instância."""
+        if self._owns_http_client:
+            try:
+                self._http_client.close()
+            except Exception:
+                pass
+
+    def _auth_headers(self) -> dict[str, str]:
+        return {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self.api_key,
+        }
+
     @classmethod
     def _resolve_env_key(cls) -> str:
-        """Resolve a chave do Gemini a partir do ambiente (.env local ou st.secrets em produção)."""
+        """Resolve a chave exclusivamente a partir do ambiente (.env / SO), sem acoplamento com UI."""
         try:
             if load_dotenv is not None:
                 load_dotenv(override=False)
         except Exception:
             pass
 
-        # 1. Verifica Streamlit Secrets (Produção no Streamlit Community Cloud)
-        try:
-            import streamlit as st
-            for alias in ("GEMINI_API", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_KEY"):
-                if alias in st.secrets:
-                    val = str(st.secrets[alias]).strip().strip("\"'")
-                    if val and len(val) > 10:
-                        return val
-        except Exception:
-            pass
-
-        # 2. Verifica variáveis de ambiente (.env ou SO)
         for alias in ("GEMINI_API", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_KEY"):
             val = os.environ.get(alias, "").strip().strip("\"'")
             if val and len(val) > 10:
@@ -94,24 +120,24 @@ class GeminiClient:
 
     @classmethod
     def list_available_models(cls, api_key: str) -> list[str]:
-        """Consulta a API do Google AI Studio para listar modelos disponíveis suportando generateContent.
-
-        Prioriza o DEFAULT_MODEL e os modelos recomendados da série Gemini Flash.
-        Retorna fallback seguro caso a API não responda ou a chave esteja ausente.
-        """
+        """Lista modelos compatíveis via API usando autenticação por header x-goog-api-key."""
         fallback = list(cls.DEFAULT_FALLBACK_MODELS)
         if not api_key or len(api_key.strip()) < 10:
             return fallback
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key.strip()}"
+        url = cls.BASE_URL
+        headers = {"x-goog-api-key": api_key.strip()}
         try:
             with httpx.Client(timeout=8.0) as client:
-                resp = client.get(url)
+                resp = client.get(url, headers=headers)
                 if resp.status_code == 200:
                     data = resp.json()
                     models = data.get("models", [])
                     valid_models: list[str] = []
-                    deprecated_tokens = ["1.0", "1.5", "2.0", "gemini-2.5-flash", "gemini-2.5-pro", "vision", "text-bison", "chat-bison", "embedding", "aqa", "preview-tts"]
+                    deprecated_tokens = [
+                        "1.0", "1.5", "2.0", "gemini-2.5-flash", "gemini-2.5-pro",
+                        "vision", "text-bison", "chat-bison", "embedding", "aqa", "preview-tts",
+                    ]
                     for m in models:
                         name = m.get("name", "").removeprefix("models/")
                         supported = m.get("supportedGenerationMethods", [])
@@ -128,7 +154,7 @@ class GeminiClient:
                             valid_models.insert(0, "gemini-3.6-flash")
                         return valid_models
         except Exception as exc:
-            logger.warning("Falha na descoberta de modelos Gemini via API: %s", exc)
+            logger.warning("Falha na descoberta de modelos via API: %s", scrub_secret(str(exc), api_key))
 
         return fallback
 
@@ -139,16 +165,16 @@ class GeminiClient:
     def _convert_messages_to_gemini_contents(
         self, messages: list[ChatMessage]
     ) -> list[dict[str, Any]]:
-        """Converte mensagens do domínio FertiPartner para o formato da API Gemini."""
+        """Converte mensagens do domínio para o wire-format da API Gemini."""
         contents: list[dict[str, Any]] = []
 
         for msg in messages:
             if msg.role == ChatRole.USER:
                 contents.append({"role": "user", "parts": [{"text": msg.content}]})
             elif msg.role == ChatRole.MODEL:
-                if msg.raw_parts:
-                    # Preserva os parts originais exatos da Google (incluindo thoughtSignature e IDs)
-                    contents.append({"role": "model", "parts": msg.raw_parts})
+                raw_parts = msg.raw_parts or msg.provider_metadata.get("raw_parts")
+                if raw_parts:
+                    contents.append({"role": "model", "parts": raw_parts})
                 else:
                     parts: list[dict[str, Any]] = []
                     if msg.content:
@@ -162,8 +188,9 @@ class GeminiClient:
                         }
                         if tc.id:
                             call_obj["functionCall"]["id"] = tc.id
-                        if tc.thought_signature:
-                            call_obj["thoughtSignature"] = tc.thought_signature
+                        sig = tc.thought_signature or tc.provider_metadata.get("thought_signature")
+                        if sig:
+                            call_obj["thoughtSignature"] = sig
                         parts.append(call_obj)
                     if parts:
                         contents.append({"role": "model", "parts": parts})
@@ -184,62 +211,81 @@ class GeminiClient:
 
         return contents
 
+    def _build_payload(
+        self,
+        contents: list[dict[str, Any]],
+        current_model: str,
+        system_instruction: str | None = None,
+        tools_declarations: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        response_schema: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        gen_config: dict[str, Any] = {
+            "maxOutputTokens": 2048,
+        }
+        if current_model.startswith("gemini-3"):
+            gen_config["thinkingConfig"] = {"thinkingLevel": "LOW"}
+        elif temperature is not None:
+            gen_config["temperature"] = temperature
+
+        if response_schema is not None:
+            gen_config["responseMimeType"] = "application/json"
+            gen_config["responseSchema"] = response_schema
+
+        payload: dict[str, Any] = {
+            "contents": contents,
+            "generationConfig": gen_config,
+        }
+        if system_instruction:
+            payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+        if tools_declarations:
+            payload["tools"] = [{"functionDeclarations": tools_declarations}]
+        return payload
+
+    def _ordered_models_cascade(self) -> list[str]:
+        cascade: list[str] = [self.model_name]
+        for m in self.fallback_models:
+            if m not in cascade:
+                cascade.append(m)
+
+        available = [m for m in cascade if not self._circuit_breaker.is_open(m)]
+        return available if available else cascade
+
     def generate_content(
         self,
         messages: list[ChatMessage],
         system_instruction: str | None = None,
         tools_declarations: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
+        response_schema: dict[str, Any] | None = None,
     ) -> AIResponse:
-        """Envia requisição para a API do Google Gemini com suporte a Function Calling e resiliência multi-modelos."""
+        """Executa geração de conteúdo com failover por circuit breaker e autenticação em header."""
         if not self.is_configured():
             return AIResponse(
                 content="",
                 is_success=False,
-                error_message="Chave de API do Google Gemini não configurada. Insira sua chave para utilizar os recursos de IA.",
+                error_message="Chave de API de IA não configurada. Informe sua chave em Configurações para utilizar o assistente.",
             )
 
         contents = self._convert_messages_to_gemini_contents(messages)
         if not contents:
             return AIResponse(content="", is_success=False, error_message="Nenhuma mensagem para envio.")
 
-        # Constrói o pool de modelos para cascata resiliente
-        models_cascade: list[str] = [self.model_name]
-        for m in self.fallback_models:
-            if m not in models_cascade:
-                models_cascade.append(m)
-
+        models_cascade = self._ordered_models_cascade()
         hit_quota_429 = False
         last_error_detail = ""
+        t0 = time.monotonic()
 
         for model_idx, current_model in enumerate(models_cascade):
-            url = f"{self.BASE_URL}/{current_model}:generateContent?key={self.api_key}"
-
-            gen_config: dict[str, Any] = {
-                "maxOutputTokens": 2048,
-            }
-            # Na série Gemini 3.x, ativa thinkingLevel LOW para respostas ágeis sem timeout em chat
-            if current_model.startswith("gemini-3"):
-                gen_config["thinkingConfig"] = {
-                    "thinkingLevel": "LOW",
-                }
-            elif temperature is not None:
-                gen_config["temperature"] = temperature
-
-            payload: dict[str, Any] = {
-                "contents": contents,
-                "generationConfig": gen_config,
-            }
-
-            if system_instruction:
-                payload["systemInstruction"] = {
-                    "parts": [{"text": system_instruction}]
-                }
-
-            if tools_declarations:
-                payload["tools"] = [
-                    {"functionDeclarations": tools_declarations}
-                ]
+            url = f"{self.BASE_URL}/{current_model}:generateContent"
+            payload = self._build_payload(
+                contents=contents,
+                current_model=current_model,
+                system_instruction=system_instruction,
+                tools_declarations=tools_declarations,
+                temperature=temperature,
+                response_schema=response_schema,
+            )
 
             has_more_models = model_idx < len(models_cascade) - 1
             max_retries = 2 if not has_more_models else 0
@@ -249,18 +295,28 @@ class GeminiClient:
                 try:
                     resp = self._http_client.post(
                         url,
-                        headers={"Content-Type": "application/json"},
+                        headers=self._auth_headers(),
                         json=payload,
                     )
 
                     if resp.status_code == 200:
                         data = resp.json()
+                        usage = data.get("usageMetadata") or {}
+                        tokens_in = usage.get("promptTokenCount")
+                        tokens_out = usage.get("candidatesTokenCount")
+                        latency_ms = (time.monotonic() - t0) * 1000.0
+                        fallback_triggered = current_model != self.model_name
+
                         candidates = data.get("candidates", [])
                         if not candidates:
                             return AIResponse(
                                 content="Não foi possível gerar uma resposta para esta consulta.",
                                 is_success=True,
                                 model_used=current_model,
+                                fallback_triggered=fallback_triggered,
+                                tokens_in=tokens_in,
+                                tokens_out=tokens_out,
+                                latency_ms=latency_ms,
                             )
 
                         first_candidate = candidates[0]
@@ -289,18 +345,12 @@ class GeminiClient:
                                         args=fc.get("args", {}),
                                         id=fc.get("id"),
                                         thought_signature=sig,
+                                        provider_metadata={"thought_signature": sig} if sig else {},
                                     )
                                 )
 
                         finish_reason = first_candidate.get("finishReason", "STOP")
                         full_text = "".join(text_fragments).strip()
-
-                        if current_model != self.model_name:
-                            logger.info(
-                                "Requisição Gemini atendida via modelo resiliente '%s' (após esgotamento/sobrecarga de '%s').",
-                                current_model,
-                                self.model_name,
-                            )
 
                         return AIResponse(
                             content=full_text,
@@ -308,85 +358,86 @@ class GeminiClient:
                             is_success=True,
                             finish_reason=finish_reason,
                             raw_parts=parts,
+                            provider_metadata={"raw_parts": parts},
                             model_used=current_model,
+                            fallback_triggered=fallback_triggered,
+                            tokens_in=tokens_in,
+                            tokens_out=tokens_out,
+                            latency_ms=latency_ms,
                         )
 
                     elif resp.status_code == 429:
                         hit_quota_429 = True
-                        logger.warning(
-                            "Modelo Gemini '%s' atingiu cota/rate limit (HTTP 429).",
-                            current_model,
-                        )
+                        self._circuit_breaker.trip(current_model)
+                        logger.warning("Modelo '%s' atingiu cota/rate limit (HTTP 429).", current_model)
                         if has_more_models:
-                            logger.info("Alternando para o próximo modelo do pool: '%s'...", models_cascade[model_idx + 1])
                             switch_to_next_model = True
                             break
-                        else:
-                            last_error_detail = "Limite de taxa (rate limit / cota gratuita) atingido na API do Gemini."
-                            switch_to_next_model = True
-                            break
+                        last_error_detail = "Limite de taxa ou cota atingido na API de IA."
+                        switch_to_next_model = True
+                        break
 
                     elif resp.status_code == 503:
                         if attempt < max_retries:
-                            wait_seconds = (attempt + 1) * 2.0
+                            base_wait = (2 ** attempt) * 1.5
+                            wait_seconds = base_wait + random.uniform(0.1, 0.5)
                             logger.warning(
-                                "Gemini 503 (alta demanda temporária). Reenviando em %.1fs (tentativa %d/%d)...",
+                                "HTTP 503 (alta demanda temporária). Nova tentativa em %.2fs...",
                                 wait_seconds,
-                                attempt + 1,
-                                max_retries,
                             )
                             time.sleep(wait_seconds)
                             continue
                         if has_more_models:
-                            logger.warning(
-                                "Modelo '%s' sob alta demanda (HTTP 503). Alternando para próximo modelo '%s'...",
-                                current_model,
-                                models_cascade[model_idx + 1],
-                            )
                             switch_to_next_model = True
                             break
-                        else:
-                            last_error_detail = (
-                                f"O modelo '{current_model}' está temporariamente sob alta demanda nos servidores da Google (HTTP 503). "
-                                "Aguarde alguns segundos ou selecione outro modelo (como gemini-3.8-flash) no seletor de modelos."
-                            )
-                            switch_to_next_model = True
-                            break
+                        last_error_detail = (
+                            f"O modelo '{current_model}' está temporariamente sob alta demanda (HTTP 503). "
+                            "Aguarde alguns segundos ou selecione outro modelo em Configurações."
+                        )
+                        switch_to_next_model = True
+                        break
 
                     elif resp.status_code == 404:
-                        logger.warning("Modelo Gemini '%s' indisponível (HTTP 404).", current_model)
+                        self._circuit_breaker.trip(current_model, cooldown_override=600.0)
+                        logger.warning("Modelo '%s' indisponível (HTTP 404).", current_model)
                         if has_more_models:
                             switch_to_next_model = True
                             break
                         err_data = resp.json().get("error", {})
-                        err_msg = err_data.get("message", f"O modelo '{current_model}' não está disponível ou foi depreciado.")
-                        last_error_detail = f"Modelo Gemini indisponível: {err_msg}"
+                        err_msg = scrub_secret(
+                            err_data.get("message", f"Modelo '{current_model}' indisponível."),
+                            self.api_key,
+                        )
+                        last_error_detail = f"Modelo indisponível: {err_msg}"
                         switch_to_next_model = True
                         break
 
                     elif resp.status_code in (400, 401, 403):
                         err_data = resp.json().get("error", {})
-                        err_msg = err_data.get("message", "Chave de API inválida ou parâmetros incorretos.")
-                        logger.warning("Falha de autenticação/parâmetros no Gemini (%s): %s", mask_secret(self.api_key), err_msg)
+                        err_msg = scrub_secret(
+                            err_data.get("message", "Chave de API inválida ou parâmetros incorretos."),
+                            self.api_key,
+                        )
+                        logger.warning("Falha de autenticação/parâmetros (%s): %s", mask_secret(self.api_key), err_msg)
                         return AIResponse(
                             content="",
                             is_success=False,
-                            error_message=f"Erro no Google Gemini: {err_msg}",
+                            error_message=f"Erro na API de IA: {err_msg}",
                             model_used=current_model,
+                            latency_ms=(time.monotonic() - t0) * 1000.0,
                         )
 
                     else:
                         err_msg = ""
                         try:
-                            err_msg = resp.json().get("error", {}).get("message", "")
+                            err_msg = scrub_secret(resp.json().get("error", {}).get("message", ""), self.api_key)
                         except Exception:
                             pass
                         detail = f": {err_msg}" if err_msg else f" (HTTP {resp.status_code})."
-                        logger.error("Erro na API Gemini (%s): HTTP %s - %s", current_model, resp.status_code, resp.text)
                         if has_more_models:
                             switch_to_next_model = True
                             break
-                        last_error_detail = f"Falha na comunicação com o Google Gemini{detail}"
+                        last_error_detail = f"Falha na comunicação com a API de IA{detail}"
                         switch_to_next_model = True
                         break
 
@@ -395,33 +446,95 @@ class GeminiClient:
                     if has_more_models:
                         switch_to_next_model = True
                         break
-                    last_error_detail = "Tempo limite de resposta esgotado na comunicação com a API do Google Gemini. O servidor da Google demorou para responder. Por favor, tente enviar a pergunta novamente."
+                    last_error_detail = "Tempo limite de resposta esgotado na API de IA. Tente enviar a pergunta novamente."
                     switch_to_next_model = True
                     break
                 except Exception as exc:
-                    logger.exception("Exceção inesperada no Gemini para modelo '%s': %s", current_model, exc)
+                    safe_exc = scrub_secret(str(exc), self.api_key)
+                    logger.warning("Exceção inesperada para modelo '%s': %s", current_model, safe_exc)
                     if has_more_models:
                         switch_to_next_model = True
                         break
-                    last_error_detail = f"Erro ao conectar com a API do Gemini: {str(exc)}"
+                    last_error_detail = f"Erro ao conectar com a API de IA: {safe_exc}"
                     switch_to_next_model = True
                     break
 
             if not switch_to_next_model:
                 break
 
+        latency_ms = (time.monotonic() - t0) * 1000.0
         if hit_quota_429:
             return AIResponse(
                 content="",
                 is_success=False,
                 error_message=(
-                    f"Limite de taxa ou cota gratuita esgotada nos modelos Gemini ({', '.join(models_cascade)}). "
-                    "Aguarde alguns segundos ou utilize uma chave de API própria no seletor de modelos."
+                    f"Limite de taxa ou cota esgotado nos modelos ({', '.join(models_cascade)}). "
+                    "Aguarde alguns segundos ou utilize sua chave pessoal em Configurações."
                 ),
+                latency_ms=latency_ms,
             )
 
         return AIResponse(
             content="",
             is_success=False,
-            error_message=last_error_detail or "Não foi possível obter resposta da API do Gemini.",
+            error_message=last_error_detail or "Não foi possível obter resposta da API de IA.",
+            latency_ms=latency_ms,
         )
+
+    def stream_content(
+        self,
+        messages: list[ChatMessage],
+        system_instruction: str | None = None,
+        temperature: float = 0.2,
+    ) -> Iterator[str]:
+        """Envia consulta em modo streaming SSE (:streamGenerateContent?alt=sse)."""
+        if not self.is_configured():
+            return
+
+        contents = self._convert_messages_to_gemini_contents(messages)
+        if not contents:
+            return
+
+        models_cascade = self._ordered_models_cascade()
+        for current_model in models_cascade:
+            url = f"{self.BASE_URL}/{current_model}:streamGenerateContent?alt=sse"
+            payload = self._build_payload(
+                contents=contents,
+                current_model=current_model,
+                system_instruction=system_instruction,
+                tools_declarations=None,
+                temperature=temperature,
+            )
+            try:
+                with self._http_client.stream(
+                    "POST",
+                    url,
+                    headers=self._auth_headers(),
+                    json=payload,
+                ) as resp:
+                    if resp.status_code == 429:
+                        self._circuit_breaker.trip(current_model)
+                        continue
+                    if resp.status_code != 200:
+                        continue
+                    yielded = False
+                    for line in resp.iter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        raw_json = line[5:].strip()
+                        if not raw_json or raw_json == "[DONE]":
+                            continue
+                        try:
+                            chunk = json.loads(raw_json)
+                        except json.JSONDecodeError:
+                            continue
+                        for cand in chunk.get("candidates", []):
+                            for part in cand.get("content", {}).get("parts", []):
+                                if not part.get("thought", False) and part.get("text"):
+                                    yielded = True
+                                    yield str(part["text"])
+                    if yielded:
+                        return
+            except Exception as exc:
+                logger.warning("Falha em streaming no modelo '%s': %s", current_model, scrub_secret(str(exc), self.api_key))
+                continue

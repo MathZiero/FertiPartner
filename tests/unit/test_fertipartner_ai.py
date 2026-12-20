@@ -37,18 +37,49 @@ def test_tool_executor_finds_technical_spec():
 
 
 def test_tool_executor_finds_price_trends():
-    """Valida execução da ferramenta de cotações para Ureia."""
-    res_prices = ToolExecutor.execute("get_price_trends", {"fertilizer_name": "Ureia"})
+    """Valida execução da ferramenta de cotações para Ureia com dados reais stubados."""
+    import pandas as pd
+
+    sample_df = pd.DataFrame([
+        {
+            "fertilizer_id": 1,
+            "fertilizer_name": "Ureia",
+            "price_date": "2024-01-01",
+            "benchmark_name": "Índice PPI EUA — Ureia",
+            "incoterm": "FOB",
+            "unit_label": "Índice PPI (Base 100)",
+            "metric_value": 310.0,
+            "standard_price_usd_per_mt": None,
+            "month_over_month_pct_change": 1.2,
+        }
+    ])
+    with patch("app.application.use_cases.market.market_query_service.MarketQueryService.get_price_benchmark_trends", return_value=sample_df):
+        res_prices = ToolExecutor.execute("get_price_trends", {"fertilizer_name": "Ureia"})
     assert res_prices["status"] == "success"
     assert len(res_prices["recent_prices"]) > 0
     first_price = res_prices["recent_prices"][0]
     assert "price_usd_per_mt" in first_price
     assert "benchmark" in first_price
+    assert first_price["unit"] == "Índice PPI (Base 100)"
 
 
 def test_tool_executor_finds_supply_balance():
-    """Valida execução da ferramenta de balanço nacional de abastecimento."""
-    res_bal = ToolExecutor.execute("get_brazil_supply_balance", {"fertilizer_name": "Cloreto de Potássio"})
+    """Valida execução da ferramenta de balanço nacional de abastecimento com dados reais stubados."""
+    import pandas as pd
+
+    sample_df = pd.DataFrame([
+        {
+            "fertilizer_id": 4,
+            "fertilizer_name": "Cloreto de Potássio (KCl / MOP)",
+            "ref_year": 2023,
+            "apparent_consumption_mt": 13230000.0,
+            "national_production_mt": 380000.0,
+            "total_imports_mt": 12850000.0,
+            "external_dependency_pct": 97.13,
+        }
+    ])
+    with patch("app.application.use_cases.market.market_query_service.MarketQueryService.get_brazil_external_dependency", return_value=sample_df):
+        res_bal = ToolExecutor.execute("get_brazil_supply_balance", {"fertilizer_name": "Cloreto de Potássio"})
     assert res_bal["status"] == "success"
     assert len(res_bal["brazil_balances"]) > 0
     first = res_bal["brazil_balances"][0]

@@ -1,8 +1,8 @@
-"""Esquemas de declaração de ferramentas (Tools / Function Calling) para o Google Gemini."""
+"""Esquemas agnósticos de ferramentas analíticas (Tools / Function Calling) do FertiPartner.AI."""
 
 from typing import Any
 
-GEMINI_TOOLS_DECLARATIONS: list[dict[str, Any]] = [
+AI_TOOLS_DECLARATIONS: list[dict[str, Any]] = [
     {
         "name": "get_fertilizer_technical_spec",
         "description": "Obtém a ficha técnica agronômica detalhada de um fertilizante: fórmula química, NCM, teores nutricionais de garantia (N%, P2O5%, K2O%, S%), recomendações de solo, ponto crítico de umidade relativa (PCUR) e cuidados de armazenagem.",
@@ -19,7 +19,7 @@ GEMINI_TOOLS_DECLARATIONS: list[dict[str, Any]] = [
     },
     {
         "name": "get_price_trends",
-        "description": "Obtém as cotações históricas internacionais e nacionais (CFR Portos Brasileiros / Paranaguá, FOB Báltico, FOB Marrocos) de um fertilizante específico em USD por tonelada métrica.",
+        "description": "Obtém séries históricas reais de preços e índices registrados no Supabase (incluindo USD/MT, Índice PPI Base 100 do FRED e USD/MMBtu), preservando a unidade original de cada benchmark.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -33,7 +33,7 @@ GEMINI_TOOLS_DECLARATIONS: list[dict[str, Any]] = [
     },
     {
         "name": "get_trade_and_import_flows",
-        "description": "Obtém os fluxos reais de comércio bilateral internacional (origens exportadoras para o Brasil, volumes em toneladas métricas e valores CIF/FOB em USD).",
+        "description": "Obtém os fluxos reais de comércio bilateral internacional ordenados por volume (origens exportadoras, destinos importadores, ano, toneladas métricas e valores em USD).",
         "parameters": {
             "type": "object",
             "properties": {
@@ -43,7 +43,11 @@ GEMINI_TOOLS_DECLARATIONS: list[dict[str, Any]] = [
                 },
                 "flow_type": {
                     "type": "string",
-                    "description": "Tipo de fluxo: 'IMPORT' (importações brasileiras) ou 'EXPORT' (exportações globais). Padrão é 'IMPORT'.",
+                    "description": "Tipo de fluxo: 'IMPORT', 'EXPORT' ou 'ALL'. Padrão é 'IMPORT'.",
+                },
+                "year": {
+                    "type": "integer",
+                    "description": "Ano específico de referência (opcional; se omitido, prioriza os anos mais recentes disponíveis).",
                 },
             },
             "required": ["fertilizer_name"],
@@ -51,20 +55,59 @@ GEMINI_TOOLS_DECLARATIONS: list[dict[str, Any]] = [
     },
     {
         "name": "get_brazil_supply_balance",
-        "description": "Obtém o balanço físico nacional de abastecimento de fertilizantes no Brasil: consumo aparente anual, produção doméstica, importações totais e taxa percentual de dependência externa.",
+        "description": "Obtém o balanço físico nacional real do Brasil: consumo aparente anual, produção doméstica, importações totais, taxa de dependência externa e status de consolidação.",
         "parameters": {
             "type": "object",
             "properties": {
                 "fertilizer_name": {
                     "type": "string",
-                    "description": "Nome do fertilizante (ex: 'Ureia', 'MAP', 'DAP', 'Cloreto de Potássio', 'Sulfato de Amônio'). Deixe em branco para todos.",
+                    "description": "Nome do fertilizante (ex: 'Ureia', 'MAP', 'DAP', 'Cloreto de Potássio'). Deixe em branco para todos.",
                 },
             },
         },
     },
     {
+        "name": "get_global_production_rankings",
+        "description": "Obtém o ranking real de países produtores mundiais para um fertilizante, incluindo participação global (market share %) e índice determinístico de concentração HHI.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "fertilizer_name": {
+                    "type": "string",
+                    "description": "Nome do fertilizante a consultar no ranking global de produção.",
+                },
+                "year": {
+                    "type": "integer",
+                    "description": "Ano de referência (opcional; padrão é o ano mais recente disponível).",
+                },
+            },
+            "required": ["fertilizer_name"],
+        },
+    },
+    {
+        "name": "get_brazil_uf_distribution",
+        "description": "Obtém a distribuição real de comércio de fertilizantes por Unidade Federativa (UF) brasileira registrada nos detalhes aduaneiros do Comex Stat.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "top_n": {
+                    "type": "integer",
+                    "description": "Quantidade máxima de estados retornados no ranking (padrão 10).",
+                },
+            },
+        },
+    },
+    {
+        "name": "get_data_coverage",
+        "description": "Consulta a cobertura real atual do banco Supabase (contagem de registros por tabela, status de conexão e horário da última coleta registrada) para informar transparência e lacunas de dados.",
+        "parameters": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
         "name": "get_recent_news_7d",
-        "description": "Obtém as notícias setoriais coletadas em tempo real nos últimos 180 dias com título, fonte jornalística, data relativa, resumo e categorização de mercado.",
+        "description": "Obtém notícias setoriais reais coletadas via Google News RSS com filtro por tópico, nutriente e janela temporal em dias (padrão 180 dias; use 7 para recorte semanal).",
         "parameters": {
             "type": "object",
             "properties": {
@@ -75,6 +118,10 @@ GEMINI_TOOLS_DECLARATIONS: list[dict[str, Any]] = [
                 "nutrient": {
                     "type": "string",
                     "description": "Filtro por nutriente: 'Nitrogenados (N)', 'Fosfatados (P)', 'Potássicos (K)' ou 'TODOS'.",
+                },
+                "days": {
+                    "type": "integer",
+                    "description": "Janela temporal em dias (ex: 7 para última semana, 30 ou 180).",
                 },
             },
         },
@@ -88,3 +135,6 @@ GEMINI_TOOLS_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
 ]
+
+# Alias de retrocompatibilidade
+GEMINI_TOOLS_DECLARATIONS = AI_TOOLS_DECLARATIONS

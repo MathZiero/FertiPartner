@@ -127,8 +127,9 @@ class TestFertiPartnerAIOrchestratorStrict:
 
             resp, history = orchestrator.ask([], "Cotação Ureia")
 
-            # Deve parar exatamente em MAX_TOOL_TURNS (4)
-            assert mock_gemini_client.generate_content.call_count == FertiPartnerAIOrchestrator.MAX_TOOL_TURNS
+            # Executa no máximo MAX_TOOL_TURNS (4) turnos de ferramenta + 1 síntese final sem tools
+            assert mock_gemini_client.generate_content.call_count == FertiPartnerAIOrchestrator.MAX_TOOL_TURNS + 1
+            assert mock_gemini_client.generate_content.call_args_list[-1][1].get("tools_declarations") is None
             assert resp.is_success is True
 
     def test_llm_failure_terminates_early(self, mock_gemini_client):

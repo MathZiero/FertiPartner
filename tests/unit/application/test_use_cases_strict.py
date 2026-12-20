@@ -29,17 +29,17 @@ class TestUseCasesStrict:
             is_success=True,
         )
 
-        use_case = ProductDiagnosticUseCase(client)
-        with patch("app.application.use_cases.ai.product_diagnostic_use_case.ToolExecutor.execute") as mock_tool:
-            mock_tool.return_value = {"status": "success", "data": "dummy"}
+        mock_registry = MagicMock()
+        mock_registry.execute.return_value = {"status": "success", "data": "dummy"}
+        use_case = ProductDiagnosticUseCase(client, tool_registry=mock_registry)
 
-            resp = use_case.execute("Ureia")
+        resp = use_case.execute("Ureia")
 
-            assert resp.is_success is True
-            assert "Diagnóstico Ureia" in resp.content
-            assert client.generate_content.call_count == 1
-            # Deve ter executado as 4 ferramentas contextuais
-            assert mock_tool.call_count == 4
+        assert resp.is_success is True
+        assert "Diagnóstico Ureia" in resp.content
+        assert client.generate_content.call_count == 1
+        # Deve ter executado spec + cobertura + preços + fluxos + balanço + produção global/HHI
+        assert mock_registry.execute.call_count == 6
 
     def test_executive_briefing_unconfigured_client(self):
         client = MagicMock()
@@ -59,14 +59,14 @@ class TestUseCasesStrict:
             is_success=True,
         )
 
-        use_case = ExecutiveBriefingUseCase(client)
-        with patch("app.application.use_cases.ai.executive_briefing_use_case.ToolExecutor.execute") as mock_tool:
-            mock_tool.return_value = {"status": "success"}
+        mock_registry = MagicMock()
+        mock_registry.execute.return_value = {"status": "success", "recent_articles": [{"title": "Teste"}]}
+        use_case = ExecutiveBriefingUseCase(client, tool_registry=mock_registry)
 
-            resp = use_case.execute()
+        resp = use_case.execute()
 
-            assert resp.is_success is True
-            assert "Briefing Semanal" in resp.content
-            assert client.generate_content.call_count == 1
-            # Deve ter executado notícias e barômetros
-            assert mock_tool.call_count == 2
+        assert resp.is_success is True
+        assert "Briefing Semanal" in resp.content
+        assert client.generate_content.call_count == 1
+        # Deve ter executado cobertura, notícias (7d) e barômetros
+        assert mock_registry.execute.call_count == 3

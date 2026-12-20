@@ -213,3 +213,43 @@ FERTILIZERS_CATALOG: list[dict[str, Any]] = [
         "hs_ncm_codes": ["250300", "25030090"],
     },
 ]
+
+
+MICRONUTRIENTS_TECHNICAL_SPECS: list[dict[str, str]] = [
+    {
+        "element": "Zinco (Zn)",
+        "role": "Síntese de triptofano, precursor do AIA (hormônio do crescimento radicular e de gemas).",
+        "deficiency_cerrado": "Alta (solos ácidos e arenosos, fixação por fósforo).",
+        "sources": "Sulfato de Zinco (20-22% Zn), Óxido de Zinco (75-80% Zn), Quelatos.",
+    },
+    {
+        "element": "Boro (B)",
+        "role": "Germinação do grão de pólen, pegamento de flores, divisão celular e translocação de carboidratos.",
+        "deficiency_cerrado": "Crítica em soja, café e algodão sob estresse hídrico.",
+        "sources": "Ácido Bórico (17% B), Octaborato de Sódio (20,5% B), Ulexita (10% B).",
+    },
+    {
+        "element": "Cobre (Cu)",
+        "role": "Ativador enzimático na fotossíntese, síntese de lignina e resistência mecânica celular.",
+        "deficiency_cerrado": "Frequente em solos com alto teor de matéria orgânica ou solos arenosos.",
+        "sources": "Sulfato de Cobre (25% Cu), Óxido Cuproso, Quelatos EDTA.",
+    },
+    {
+        "element": "Manganês (Mn)",
+        "role": "Fotólise da água no fotossistema II, respiração celular e metabolismo do nitrogênio.",
+        "deficiency_cerrado": "Induzida por excesso de calagem (pH > 6,2) e manejo inadequado de herbicidas.",
+        "sources": "Sulfato de Manganês (28-31% Mn), Óxido de Manganês, Quelatos.",
+    },
+    {
+        "element": "Molibdênio (Mo)",
+        "role": "Componente chave das enzimas nitrogenase e redutase do nitrato; indispensável para FBN em soja.",
+        "deficiency_cerrado": "Geralmente corrigido via tratamento de sementes e pulverização foliar.",
+        "sources": "Molibdato de Sódio (39% Mo), Molibdato de Amônio (54% Mo).",
+    },
+    {
+        "element": "Cobalto (Co)",
+        "role": "Coenzima da vitamina B12 nos bacteroides dos nódulos radiculares na fixação biológica de N2.",
+        "deficiency_cerrado": "Essencial em doses mínimas (gramas/ha) associado ao Molibdênio.",
+        "sources": "Sulfato de Cobalto (21% Co), Cloreto de Cobalto.",
+    },
+]
